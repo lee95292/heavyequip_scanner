@@ -128,6 +128,8 @@ def evaluate(bundle, old_root, output):
             raise AssertionError("Invalid request accepted")
     report = {
         "candidate": str(bundle),
+        "candidate_manifest_sha256": sha256_file(bundle / "manifest.json"),
+        "candidate_model_sha256": sha256_file(bundle / "model.txt"),
         "old_version": old.model_version,
         "all_test_rows": len(test),
         "servable_test_rows": len(truth_all),
