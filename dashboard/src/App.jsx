@@ -351,6 +351,7 @@ function App() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [predictionQuery, setPredictionQuery] = useState("");
   const [predictionYear, setPredictionYear] = useState("");
+  const [predictionHours, setPredictionHours] = useState("");
   const [predictionSuggestions, setPredictionSuggestions] = useState([]);
   const [predictionSelected, setPredictionSelected] = useState(null);
   const [predictionInputFocused, setPredictionInputFocused] = useState(false);
@@ -798,6 +799,11 @@ function App() {
       return;
     }
 
+    const operatingHours = predictionHours.trim() === "" ? null : Number(predictionHours);
+    if (operatingHours !== null && (!Number.isFinite(operatingHours) || operatingHours < 0 || operatingHours > 200000)) {
+      setPredictionError("사용시간은 0~200,000시간 범위로 입력하거나 비워두세요.");
+      return;
+    }
     setPredictionLoading(true);
     setPredictionError("");
     setPredictionResult(null);
@@ -810,7 +816,8 @@ function App() {
       body: JSON.stringify({
         suggestionId: predictionSelected.id,
         modelVersion: predictionSelected.modelVersion,
-        manufacturedYear
+        manufacturedYear,
+        operatingHours
       })
     })
       .then(readApiResponse)
@@ -1234,7 +1241,7 @@ function App() {
               <p className="eyebrow">Price prediction</p>
               <h2 id="prediction-title">중장비 가격 예측</h2>
             </div>
-            <p>학습된 매물 데이터의 모델명·카테고리·연식을 바탕으로 가격을 계산합니다.</p>
+            <p>국내 매물의 모델명·연식·사용시간(선택)을 바탕으로 예상 호가를 계산합니다.</p>
           </header>
 
           <form className="prediction-form" onSubmit={handlePredictionSubmit}>
@@ -1314,6 +1321,18 @@ function App() {
                 }}
                 placeholder="예: 2020"
               />
+            </label>
+
+            <label className="prediction-year" htmlFor="prediction-hours">
+              <span>사용시간 (선택)</span>
+              <input id="prediction-hours" type="number" inputMode="decimal"
+                min="0" max="200000" step="any" disabled={predictionLoading}
+                value={predictionHours} placeholder="모르면 비워두세요"
+                onChange={(event) => {
+                  setPredictionHours(event.target.value);
+                  setPredictionResult(null);
+                  setPredictionError("");
+                }} />
             </label>
 
             <button

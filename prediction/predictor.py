@@ -31,6 +31,14 @@ def _version_prefix(value: str, parts: int) -> tuple[int, ...]:
 
 
 def validate_manifest(manifest: dict[str, Any]) -> None:
+    if manifest.get("format_version") == 2:
+        if manifest.get("features") != ["model_identity", "manufactured_year", "operating_hours"] or manifest.get("target") != "log1p(price_krw)":
+            raise ValueError("incompatible unified model schema")
+        for package in ("python", "numpy", "pandas", "lightgbm"):
+            trained = (manifest.get("versions") or {}).get(package, "")
+            if not trained or _version_prefix(trained, 1) != _version_prefix(package_version(package), 1):
+                raise RuntimeError(f"incompatible unified artifact version: {package}")
+        return
     if manifest.get("format_version") != 1:
         raise ValueError(f"unsupported artifact format_version: {manifest.get('format_version')!r}")
     if manifest.get("features") != list(FEATURE_COLUMNS):
@@ -148,6 +156,17 @@ class PricePredictor:
                 f"algorithm {self.algorithm!r} is not in artifact; available={sorted(model_files)}"
             )
         checksums = self.manifest.get("artifact_sha256") or {}
+        if self.manifest.get("format_version") == 2:
+            import lightgbm as lgb
+            for name in [model_files[self.algorithm], self.manifest["categories"]]:
+                if not checksums.get(name):
+                    raise ValueError("missing unified artifact checksum")
+                _verify_checksum(_artifact_file(self.artifact_dir, name), checksums[name])
+            self.categories = json.loads((self.artifact_dir / self.manifest["categories"]).read_text())
+            self.model = lgb.Booster(model_file=str(self.artifact_dir / model_files[self.algorithm]))
+            if self.model.feature_name() != self.manifest["features"]:
+                raise ValueError("unified model feature order mismatch")
+            return
         preprocessor_path = _artifact_file(self.artifact_dir, self.manifest["preprocessor"])
         preprocessor_checksum = checksums.get(self.manifest["preprocessor"])
         model_checksum = checksums.get(model_files[self.algorithm])
@@ -171,7 +190,18 @@ class PricePredictor:
 
     def predict_frame(self, frame: pd.DataFrame) -> pd.DataFrame:
         validate_prediction_frame(frame)
-        transformed = self.preprocessor.transform(prepare_feature_frame(frame))
+        if self.manifest.get("format_version") == 2:
+            transformed = frame.copy()
+            if "model_identity" not in transformed:
+                raise ValueError("Select a known manufacturer and model identity")
+            if not transformed["model_identity"].isin(self.categories).all():
+                raise ValueError("Unknown model identity")
+            transformed["model_identity"] = pd.Categorical(transformed["model_identity"], categories=self.categories)
+            transformed["manufactured_year"] = pd.to_numeric(transformed["manufactured_year"])
+            transformed["operating_hours"] = pd.to_numeric(transformed.get("operating_hours", pd.Series(np.nan, index=frame.index)), errors="coerce")
+            transformed = transformed[self.manifest["features"]]
+        else:
+            transformed = self.preprocessor.transform(prepare_feature_frame(frame))
         log_predictions = np.asarray(self.model.predict(transformed), dtype=float)
         predictions = np.maximum(0.0, np.expm1(log_predictions))
         mae = float(
@@ -180,9 +210,11 @@ class PricePredictor:
             .get("test", {})
             .get("mae_krw", 0.0)
         )
+        if self.manifest.get("format_version") == 2:
+            mae = float(self.manifest["interval"]["radius_krw"])
         result = frame.copy()
         result["predicted_price_krw"] = np.rint(predictions).astype(np.int64)
-        # This is an empirical MAE band, not a calibrated statistical interval.
+        # v1 uses an MAE band; v2 uses validation residuals. Neither guarantees individual coverage.
         result["expected_low_krw"] = np.rint(np.maximum(0.0, predictions - mae)).astype(np.int64)
         result["expected_high_krw"] = np.rint(predictions + mae).astype(np.int64)
         result["prediction_model"] = self.algorithm

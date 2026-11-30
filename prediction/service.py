@@ -61,6 +61,8 @@ def validate_year(value: Any) -> int:
 def _optional_number(value: Any, *, minimum: float, maximum: float, label: str) -> Optional[float]:
     if value in (None, ""):
         return None
+    if isinstance(value, bool):
+        raise RequestValidationError(f"{label} 값이 올바르지 않습니다.")
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError) as error:
@@ -120,7 +122,7 @@ class PredictionRuntime:
                 if not model_name:
                     continue
                 item = {
-                    "id": suggestion_id(model_name),
+                    "id": hashlib.sha256(str(raw["model_identity"]).encode()).hexdigest()[:20] if raw.get("model_identity") else suggestion_id(model_name),
                     "modelName": model_name,
                     "categoryName": raw.get("category_name"),
                     "categoryCode": raw.get("category_code"),
@@ -129,6 +131,7 @@ class PredictionRuntime:
                     "yearMin": raw.get("year_min"),
                     "yearMax": raw.get("year_max"),
                     "_features": {
+                        "model_identity": raw.get("model_identity"),
                         "category_name": raw.get("category_name"),
                         "category_code": raw.get("category_code"),
                         "manufacturer": raw.get("manufacturer"),
@@ -185,7 +188,7 @@ class PredictionRuntime:
             model_id = str(payload.get("suggestionId") or "").strip()
             model_name = str(payload.get("modelName") or "").strip()
             selected = self.models_by_id.get(model_id) if model_id else None
-            if selected is None and model_name:
+            if selected is None and model_name and self.predictor.manifest.get("format_version") != 2:
                 selected = self.models_by_name.get(normalized_search_text(model_name))
             if selected is None:
                 raise RequestValidationError("제안 목록에서 모델을 선택해주세요.")
@@ -232,6 +235,9 @@ class PredictionRuntime:
                 range_notice = (
                     "테스트 MAE를 가감한 참고 범위이며 통계적 신뢰구간이 아닙니다."
                 )
+            if self.predictor.manifest.get("format_version") == 2:
+                range_metric = "validation_absolute_residual_quantile_90"
+                range_notice = "국내 매물 호가 기준 예측입니다. 검증 데이터 오차의 90% 분위수로 계산한 참고 범위이며, 개별 모델이나 실제 거래가를 보장하지 않습니다."
             sample_count = int(selected.get("sampleCount") or 0)
             year_min = selected.get("yearMin")
             year_max = selected.get("yearMax")
@@ -243,7 +249,7 @@ class PredictionRuntime:
             notices = [range_notice]
             if sample_count < 5:
                 notices.append(
-                    "이 모델은 학습 표본이 5건 미만이어서 제조사·카테고리 평균의 영향을 "
+                    "이 모델은 학습 표본이 5건 미만이어서 다른 장비의 가격 패턴에 영향을 "
                     "크게 받습니다."
                 )
             if extrapolated:

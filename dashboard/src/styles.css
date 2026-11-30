@@ -693,7 +693,7 @@ tr:last-child td {
 
 .prediction-form {
   display: grid;
-  grid-template-columns: minmax(300px, 1fr) 170px 140px;
+  grid-template-columns: minmax(240px, 1fr) 140px 170px 140px;
   align-items: end;
   gap: 12px;
   border: 1px solid #d7dde5;

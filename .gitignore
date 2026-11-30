@@ -44,3 +44,6 @@ __pycache__/
 /dashboard/data/specifications/
 /dashboard/node_modules/
 /dashboard/dist/
+
+# Private immutable retraining snapshots, API review caches and candidate bundles
+/work/retraining-*/

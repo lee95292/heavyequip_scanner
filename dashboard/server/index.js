@@ -1670,10 +1670,18 @@ app.post("/api/prediction/price", async (req, res) => {
     return;
   }
 
+  const rawHours = req.body?.operatingHours;
+  const operatingHours = rawHours == null || rawHours === "" ? null : Number(rawHours);
+  if (operatingHours !== null &&
+      (!["number", "string"].includes(typeof rawHours) || !Number.isFinite(operatingHours) || operatingHours < 0 || operatingHours > 200000)) {
+    res.status(422).json({ error: "사용시간은 0~200,000시간 범위로 입력하거나 비워두세요." });
+    return;
+  }
+
   try {
     const upstream = await requestPredictionApi("/predict", {
       method: "POST",
-      body: JSON.stringify({ suggestionId, modelVersion, manufacturedYear })
+      body: JSON.stringify({ suggestionId, modelVersion, manufacturedYear, operatingHours })
     });
     res.setHeader("Cache-Control", "no-store");
     res
