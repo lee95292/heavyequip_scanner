@@ -55,11 +55,14 @@ def model_token(value, make):
     return s.replace(" ", "")
 
 
-def suspicious_generation(model):
+def suspicious_generation(model, manufacturer=None):
     # A glued generation such as DX3207 or PC2008 is not evidence for DX320-7/PC200-8.
     # Keep the raw name for review instead of learning it as a different model.
     return bool(
         re.fullmatch(r"(?:DX|DH|DL|SL|HX|HW|R|EC|EW|ECR|PC|ZX|SK)\d{3}[5-9]", model)
+        # Four-digit 3-series CAT excavator names can hide a letter/digit typo.
+        # Hold these without guessing a correction (e.g. 3450L vs 345DL).
+        or (manufacturer == "CATERPILLAR" and re.fullmatch(r"3\d{3}[A-Z]*", model))
     )
 
 

@@ -81,7 +81,7 @@ def finalize(root):
             elif gid in held:
                 r["decision"] = held[gid]
             if r["decision"]["status"].startswith("approved") and suspicious_generation(
-                r["decision"].get("model", "")
+                r["decision"].get("model", ""), r["decision"].get("manufacturer")
             ):
                 r["decision_before_quality_gate"] = r["decision"]
                 r["decision"] = {

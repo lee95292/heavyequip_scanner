@@ -53,7 +53,7 @@ def run(source, output):
             if d["status"] not in ["approved_rule", "approved_ai_verified"]:
                 excluded["unverified_model"] += 1
                 continue
-            if suspicious_generation(d["model"]):
+            if suspicious_generation(d["model"], d["manufacturer"]):
                 excluded["possible_glued_generation"] += 1
                 continue
             r["model_identity"] = d["model_identity"]

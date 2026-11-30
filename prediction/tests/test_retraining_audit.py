@@ -179,6 +179,9 @@ class SourceUnitTest(unittest.TestCase):
         self.assertTrue(suspicious_generation("DX3207"))
         self.assertFalse(suspicious_generation("DX320-7"))
         self.assertFalse(suspicious_generation("PC1250"))
+        self.assertTrue(suspicious_generation("3450L", "CATERPILLAR"))
+        self.assertFalse(suspicious_generation("345DL", "CATERPILLAR"))
+        self.assertFalse(suspicious_generation("3512", "OTHER"))
 
 
 class TitleEvidenceTest(unittest.TestCase):
