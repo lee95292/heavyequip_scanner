@@ -205,5 +205,22 @@ class TitleEvidenceTest(unittest.TestCase):
         )
 
 
+class EquipmentCategoryTest(unittest.TestCase):
+    def test_wheeled_excavators_are_not_tire_parts(self):
+        from prediction.domestic_review import EXCLUDE
+
+        self.assertIsNone(EXCLUDE.search("굴삭기타이어식"))
+        self.assertIsNotNone(EXCLUDE.search("굴삭기부속"))
+        self.assertIsNotNone(EXCLUDE.search("타이어"))
+
+    def test_forklift_families_and_dash_variants(self):
+        self.assertEqual(model_token("D70S", "DEVELON/DOOSAN"), "D70S")
+        self.assertEqual(model_token("7FB15", "TOYOTA"), "7FB15")
+        self.assertEqual(model_token("CRX13", "CLARK"), "CRX13")
+        self.assertEqual(model_token("160D7E", "HYUNDAI"), "160D7E")
+        self.assertIsNone(model_token("430", "HYUNDAI"))
+        self.assertEqual(model_token("D35SEᅳ9", "DEVELON/DOOSAN"), "D35SE-9")
+
+
 if __name__ == "__main__":
     unittest.main()

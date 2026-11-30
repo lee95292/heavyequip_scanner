@@ -17,11 +17,15 @@ def finalize(root):
     decisions = {}
     batches = 0
     revalidation_rejections = 0
+    reused_groups = 0
     for p in (root / "ai-review").glob("*.json"):
         saved = json.loads(p.read_text())
         if saved.get("policy") != POLICY or "decisions" not in saved:
             continue
-        batches += 1
+        if saved.get("reused"):
+            reused_groups += len(saved["decisions"])
+        else:
+            batches += 1
         for gid, d in saved["decisions"].items():
             if gid not in groups:
                 raise ValueError("Unknown review group")
@@ -60,6 +64,8 @@ def finalize(root):
         if raw.get("source_site") == "그린중기"
     }
     corrected_hours = 0
+    by_category = collections.defaultdict(collections.Counter)
+    by_manufacturer = collections.defaultdict(collections.Counter)
     with gzip.open(out / "rows.jsonl.gz", "wt", encoding="utf-8") as f:
         for r in load(root / "domestic-v1/rows.jsonl.gz"):
             corrected_hours += r["operating_hours"] != source_hours[r["source_id"]]
@@ -85,6 +91,10 @@ def finalize(root):
                 }
             status = r["decision"]["status"]
             counts[status] += 1
+            by_category[r.get("category_name") or "UNKNOWN"][status] += 1
+            by_manufacturer[
+                r["decision"].get("manufacturer") or r.get("manufacturer") or "UNKNOWN"
+            ][status] += 1
             if r["eligible_price_year"]:
                 eligible[status] += 1
             if r["operating_hours"] is not None:
@@ -115,9 +125,12 @@ def finalize(root):
         "source": "domestic_green_only",
         "rows": sum(counts.values()),
         "status_rows": dict(counts),
+        "by_category": {k: dict(v) for k, v in by_category.items()},
+        "by_manufacturer": {k: dict(v) for k, v in by_manufacturer.items()},
         "eligible_status_rows": dict(eligible),
         "hours_status_rows": dict(hours),
         "ai_batches": batches,
+        "ai_reused_groups": reused_groups,
         "ai_processed_groups": len(decisions),
         "locally_held_groups": len(held),
         "pending_groups": len(pending),

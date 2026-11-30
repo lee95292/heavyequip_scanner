@@ -9,14 +9,17 @@ from prediction.prepare_retraining import load, norm, manufacturer, number
 PREFIXES = {
     "CATERPILLAR": r"(?:D\d|\d{3})",
     "VOLVO": r"(?:EC|EW|ECR|L\d|A\d|SD\d)",
-    "HYUNDAI": r"(?:HX|HW|HL|R\d|ROBEX)",
-    "DEVELON/DOOSAN": r"(?:DX|DH|DL|SOLAR|SL\d)",
+    "HYUNDAI": r"(?:HX|HW|HL|R\d|ROBEX|HDF|\d{2,3}[DBL])",
+    "DEVELON/DOOSAN": r"(?:DX|DH|DL|SOLAR|SL\d|[DBG]\d)",
     "KOMATSU": r"(?:PC|PW|WA|D\d|GD)",
     "HITACHI": r"(?:ZX|EX|ZW)",
     "KOBELCO": r"(?:SK|RK|CK)",
     "KUBOTA": r"(?:KX|U\d|RX|KH)",
     "YANMAR": r"(?:VIO|SV|B\d)",
     "BOBCAT": r"(?:S\d|T\d|E\d)",
+    "TOYOTA": r"(?:\d{1,2}F[DBG]|F[DBG])",
+    "CLARK": r"(?:CRX|GTS|GEX|C\d|E\d|G\d)",
+    "SAMSUNG": r"(?:MX|SE)",
 }
 MAKERS = {
     "두산디벨론": "DEVELON/DOOSAN",
@@ -26,12 +29,17 @@ MAKERS = {
     "얀마": "YANMAR",
     "밥캣": "BOBCAT",
     "BOBCAT": "BOBCAT",
+    "도요다": "TOYOTA",
+    "도요타": "TOYOTA",
+    "토요타": "TOYOTA",
+    "클라크": "CLARK",
+    "삼성": "SAMSUNG",
 }
-EXCLUDE = re.compile(r"부속|부품|어태치|타이어|버켓|버킷|브레이커|기타장비")
+EXCLUDE = re.compile(r"부속|부품|어태치|버켓|버킷|브레이커|기타장비|^타이어(?:$|\s)")
 
 
 def model_token(value, make):
-    s = norm(value)
+    s = re.sub(r"(?<=[A-Z0-9])[–—−ㅡᅳ](?=[A-Z0-9])", "-", norm(value))
     if make == "CATERPILLAR":
         s = re.sub(r"^(?:CATERPILLAR|CAT)\s*(?=\d|D\d)", "", s)
     # Preserve punctuation and variants, allowing only whitespace aliases.

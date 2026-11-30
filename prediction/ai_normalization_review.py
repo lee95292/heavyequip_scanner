@@ -41,7 +41,7 @@ def validate(item, source):
                 return None
             tail = norm(after)
             if re.match(
-                r"^(?:[-./]\w|LGP|XL|XR|XW|LC|LN|CR|RR|SERIES|II\b|III\b|IV\b|L\b)",
+                r"^(?:[-./ㅡᅳ–—]\s*\w|LGP|XL|XR|XW|LC|LN|CR|RR|SERIES|II\b|III\b|IV\b|L\b)",
                 tail,
             ):
                 return None
@@ -139,6 +139,17 @@ def run(
     if not key:
         raise ValueError("Empty API credential")
     approved = {}
+    seed_path = cache / "reused-decisions.json"
+    if seed_path.exists():
+        seed = json.loads(seed_path.read_text())
+        if seed.get("policy") != POLICY:
+            raise ValueError("Incompatible reused decisions")
+        approved.update(seed["decisions"])
+        queue_ids = {g["id"] for g in queue}
+        if not set(approved).issubset(queue_ids):
+            raise ValueError("Reused decisions do not match the review queue")
+    total_queue_groups = len(queue)
+    queue = [g for g in queue if g["id"] not in approved]
     last = 0
     sent = 0
     prompt_hash = hashlib.sha256(PROMPT.encode()).hexdigest()
@@ -233,7 +244,7 @@ def run(
             "approved_groups": sum(
                 d["status"] == "approved_ai_verified" for d in approved.values()
             ),
-            "queue_groups": len(queue),
+            "queue_groups": total_queue_groups,
             "held_without_api": len(held),
             "new_batches_this_run": sent,
             "last_batch_start": start,
