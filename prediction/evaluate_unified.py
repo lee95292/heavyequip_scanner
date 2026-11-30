@@ -48,6 +48,7 @@ def evaluate(bundle, old_root, output):
     truth = []
     newpred = []
     oldpred = []
+    common_without_hours = []
     new_all = []
     truth_all = []
     for r in test:
@@ -90,6 +91,9 @@ def evaluate(bundle, old_root, output):
         truth.append(r["price_krw"])
         newpred.append(result["predictedPriceKrw"])
         oldpred.append(previous["predictedPriceKrw"])
+        common_without_hours.append(
+            runtime.predict({**request, "operatingHours": None})["predictedPriceKrw"]
+        )
     first = runtime.models[0]
     nohours = runtime.predict(
         {"suggestionId": first["id"], "manufacturedYear": first["yearMax"]}
@@ -131,6 +135,9 @@ def evaluate(bundle, old_root, output):
         "common_test_rows": len(truth),
         "candidate_common_test": metrics(truth, newpred) if truth else None,
         "old_common_test": metrics(truth, oldpred) if truth else None,
+        "candidate_common_without_hours": metrics(truth, common_without_hours)
+        if truth
+        else None,
         "runtime_contract_checks": "passed",
         "same_holdout": True,
         "limitation": "Old model coverage differs. Common-model comparison cannot establish quality for unsupported models.",
