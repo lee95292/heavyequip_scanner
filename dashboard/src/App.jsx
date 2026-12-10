@@ -2,7 +2,6 @@ import Specifications from "./Specifications";
 import ConstructionBusinesses from "./ConstructionBusinesses";
 import FocusScan from "./FocusScan";
 import { useEffect, useMemo, useState } from "react";
-import MarketAnalytics from "./MarketAnalytics";
 
 const SORT_OPTIONS = [
   { value: "posted_desc", label: "등록일 최신순" },
@@ -17,6 +16,18 @@ const TASK_STATUS_OPTIONS = [
   { value: "pending", label: "대기" },
   { value: "failed", label: "실패" },
   { value: "done", label: "완료" }
+];
+
+const MAIN_TABS = [
+  { id: "listings", label: "매물 목록" },
+  { id: "prediction", label: "가격 예측" },
+  { id: "focusScan", label: "집중탐색" },
+  { id: "specifications", label: "제원표" }
+];
+const ADDITIONAL_TABS = [
+  { id: "owners", label: "차주별 매물" },
+  { id: "tasks", label: "크롤링 작업" },
+  { id: "constructionBusinesses", label: "건설기계 사업자" }
 ];
 
 const AUTH_STORAGE_KEY = "heavyequip_dashboard_auth";
@@ -242,27 +253,6 @@ function formatDateTime(value) {
   return String(value).replace("T", " ").slice(0, 19);
 }
 
-function readinessLabel(value) {
-  const labels = {
-    response_capture_required: "응답 캡처 필요",
-    research_pending: "추가 조사 필요",
-    ready: "연동 준비 완료",
-    collection_enabled: "수집 활성",
-    blocked_by_waf: "자동 접근 차단",
-    needs_registration_date: "접근 가능 · 등록일 확인 필요",
-    awaiting_date_policy: "등록일 미상 · 수집 정책 승인 대기"
-  };
-  return labels[value] || value || "미확인";
-}
-
-function sourceReadinessLabel(source) {
-  const latest = source.stats?.syncStreams?.[0];
-  if (source.readiness === 'collection_enabled' && latest?.status === 'failed' && /HTTP (202|403|429)\b/.test(latest.lastError || '')) {
-    return Number(source.stats?.listingCount) > 0 ? '부분 수집 · 다음 요청 차단' : '요청 차단 · 다음 정기 실행에서 재확인';
-  }
-  return readinessLabel(source.readiness);
-}
-
 function filenameFromDisposition(disposition, fallback) {
   const header = String(disposition || "");
   const utf8Match = header.match(/filename\*=UTF-8''([^;]+)/i);
@@ -299,6 +289,9 @@ function isCsvResponse(response) {
 function App() {
   const initialOwnerPhone = ownerPhoneFromLocation();
   const [activeTab, setActiveTab] = useState(initialOwnerPhone ? "ownerDetail" : "listings");
+  const additionalTab = activeTab === "ownerDetail"
+    ? "owners"
+    : ADDITIONAL_TABS.find(({ id }) => id === activeTab)?.id;
   const [authStatus, setAuthStatus] = useState("checking");
   const [authPassword, setAuthPassword] = useState("");
   const [authInput, setAuthInput] = useState("");
@@ -329,13 +322,6 @@ function App() {
   const [taskStartError, setTaskStartError] = useState("");
   const [taskStartMessage, setTaskStartMessage] = useState("");
   const [taskRefreshKey, setTaskRefreshKey] = useState(0);
-  const [internationalPayload, setInternationalPayload] = useState({
-    sources: [],
-    summary: {},
-    requestPolicy: {}
-  });
-  const [internationalLoading, setInternationalLoading] = useState(false);
-  const [internationalError, setInternationalError] = useState("");
   const [query, setQuery] = useState("");
   const [postedFrom, setPostedFrom] = useState("");
   const [postedTo, setPostedTo] = useState("");
@@ -642,30 +628,6 @@ function App() {
       controller.abort();
     };
   }, [activeTab, authFetchOptions, authStatus, taskQuery, taskRefreshKey, taskStatus]);
-
-  useEffect(() => {
-    if (authStatus !== "authenticated" || activeTab !== "international") {
-      return undefined;
-    }
-    const controller = new AbortController();
-    setInternationalLoading(true);
-    setInternationalError("");
-    fetch("/api/international-sources", { ...authFetchOptions, signal: controller.signal })
-      .then(readApiResponse)
-      .then((data) => {
-        setInternationalPayload(data);
-        setInternationalLoading(false);
-      })
-      .catch((fetchError) => {
-        if (fetchError.name === "AbortError") {
-          return;
-        }
-        setInternationalError(fetchError.message);
-        setInternationalLoading(false);
-      });
-    return () => controller.abort();
-  }, [activeTab, authFetchOptions, authStatus]);
-
 
   useEffect(() => {
     const queryText = predictionQuery.trim();
@@ -1077,162 +1039,46 @@ function App() {
       </header>
 
       <nav className="tabbar" aria-label="대시보드 탭">
+        {MAIN_TABS.map(({ id, label }) => (
+          <button
+            key={id}
+            className={activeTab === id ? "active" : ""}
+            aria-current={activeTab === id ? "page" : undefined}
+            type="button"
+            onClick={() => setActiveTab(id)}
+          >
+            {label}
+          </button>
+        ))}
         <button
-          className={activeTab === "listings" ? "active" : ""}
+          className={additionalTab ? "active" : ""}
+          aria-current={additionalTab ? "true" : undefined}
           type="button"
-          onClick={() => setActiveTab("listings")}
+          onClick={() => { if (!additionalTab) setActiveTab("owners"); }}
         >
-          매물 목록
+          추가기능
         </button>
-        <button
-          className={activeTab === "owners" || activeTab === "ownerDetail" ? "active" : ""}
-          type="button"
-          onClick={() => setActiveTab("owners")}
-        >
-          차주별 매물
-        </button>
-        <button
-          className={activeTab === "tasks" ? "active" : ""}
-          type="button"
-          onClick={() => setActiveTab("tasks")}
-        >
-          크롤링 작업
-        </button>
-        <button
-          className={activeTab === "international" ? "active" : ""}
-          type="button"
-          onClick={() => setActiveTab("international")}
-        >
-          국제 사이트 분석
-        </button>
-        <button
-          className={activeTab === "priceAnalytics" ? "active" : ""}
-          type="button"
-          onClick={() => setActiveTab("priceAnalytics")}
-        >
-          국가·모델 가격
-        </button>
-        <button
-          className={activeTab === "prediction" ? "active" : ""}
-          type="button"
-          onClick={() => setActiveTab("prediction")}
-        >
-          가격 예측
-        </button>
-      <button type="button" className={activeTab === "focusScan" ? "active" : ""} onClick={() => setActiveTab("focusScan")}>집중탐색</button>
-      <button type="button" className={activeTab === "specifications" ? "active" : ""} onClick={() => setActiveTab("specifications")}>제원표</button>
-      <button type="button" className={activeTab === "constructionBusinesses" ? "active" : ""} onClick={() => setActiveTab("constructionBusinesses")}>건설기계 사업자</button>
       </nav>
+      {additionalTab && (
+        <nav className="tabbar additional-tabbar" aria-label="추가기능 탭">
+          {ADDITIONAL_TABS.map(({ id, label }) => (
+            <button
+              key={id}
+              className={additionalTab === id ? "active" : ""}
+              aria-current={additionalTab === id ? "page" : undefined}
+              type="button"
+              onClick={id === "owners" && activeTab === "ownerDetail"
+                ? closeOwnerDetail
+                : () => setActiveTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      )}
       {activeTab === "specifications" && <Specifications authFetchOptions={authFetchOptions} />}
       {activeTab === "constructionBusinesses" && <ConstructionBusinesses authFetchOptions={authFetchOptions} />}
       {activeTab === "focusScan" && <FocusScan authFetchOptions={authFetchOptions} />}
-
-      {activeTab === "international" && (
-        <section className="international-page" aria-labelledby="international-title">
-          <header className="international-heading">
-            <div>
-              <p className="eyebrow">International sources</p>
-              <h2 id="international-title">국제 중고중장비 수집 분석</h2>
-            </div>
-            <p>공식 공개 목록을 기준으로 수집 표면, 역순 동기화 방식, 파싱 필드를 비교합니다.</p>
-            <button
-              className="clear-button"
-              type="button"
-              onClick={() => {
-                setSourceScope("international");
-                setActiveTab("listings");
-              }}
-            >
-              수집된 국제 매물 보기
-            </button>
-          </header>
-
-          <section className="summary-grid" aria-label="국제 사이트 분석 현황">
-            <div className="metric">
-              <span>조사 사이트</span>
-              <strong>{Number(internationalPayload.summary?.sourceCount || 0).toLocaleString("ko-KR")}</strong>
-            </div>
-            <div className="metric">
-              <span>파서 준비</span>
-              <strong>{Number(internationalPayload.summary?.parserReadyCount || 0).toLocaleString("ko-KR")}</strong>
-            </div>
-            <div className="metric">
-              <span>요청 활성화</span>
-              <strong>{Number(internationalPayload.summary?.enabledCount || 0).toLocaleString("ko-KR")}</strong>
-            </div>
-            <div className="metric">
-              <span>수집 매물</span>
-              <strong>{Number(internationalPayload.summary?.listingCount || 0).toLocaleString("ko-KR")}</strong>
-            </div>
-          </section>
-
-          <div className="request-policy" role="note">
-            <strong>현재 단계: 공개 목록 수집 활성</strong>
-            <span>{internationalPayload.requestPolicy?.message || "분석 정보를 불러오고 있습니다."}</span>
-            <small>{internationalPayload.requestPolicy?.resumeRule || ""}</small>
-          </div>
-
-          {internationalLoading && <div className="state">국제 사이트 분석 정보를 불러오는 중입니다.</div>}
-          {internationalError && <div className="state error">API 오류: {internationalError}</div>}
-
-          {!internationalLoading && !internationalError && (
-            <div className="source-grid">
-              {(internationalPayload.sources || []).map((source) => (
-                <article className="source-card" key={source.slug}>
-                  <header>
-                    <div>
-                      <span className={`readiness-pill ${source.readiness}`}>
-                        {sourceReadinessLabel(source)}
-                      </span>
-                      <h3>{source.name}</h3>
-                      <p>{source.region}</p>
-                    </div>
-                    <a href={source.listingUrl} target="_blank" rel="noreferrer">
-                      공식 목록
-                    </a>
-                  </header>
-
-                  <dl className="source-facts">
-                    <div><dt>수집 표면</dt><dd>{source.surface}</dd></div>
-                    <div><dt>API 상태</dt><dd>{source.apiStatus}</dd></div>
-                    <div><dt>응답</dt><dd>{source.method} · {source.responseFormat}</dd></div>
-                    <div><dt>정렬</dt><dd>{source.ordering}</dd></div>
-                    <div><dt>페이지</dt><dd>{source.pagination}</dd></div>
-                    <div><dt>범위</dt><dd>{source.categoryScope}</dd></div>
-                  </dl>
-
-                  <div className="field-map">
-                    <strong>확인·정규화 대상 필드</strong>
-                    <div>
-                      {(source.fields || []).map((field) => <span key={field}>{field}</span>)}
-                    </div>
-                  </div>
-
-                  <p className="source-note">{source.notes}</p>
-
-                  <footer>
-                    <span>DB 매물 <strong>{Number(source.stats?.listingCount || 0).toLocaleString("ko-KR")}</strong></span>
-                    <span>작업 <strong>{Number(source.stats?.tasks?.total || 0).toLocaleString("ko-KR")}</strong></span>
-                    <span>체크포인트 <strong>{source.stats?.syncStreams?.length || 0}</strong></span>
-                  </footer>
-                  {(source.stats?.syncStreams || []).slice(0, 2).map((stream) => (
-                    <p className={`sync-state ${stream.status === "failed" ? "error" : ""}`} key={stream.streamKey}>
-                      {stream.streamKey} · {stream.collectorRunning && stream.status !== "complete" ? "수집 중" : stream.status} · {Number(stream.itemCount || 0).toLocaleString("ko-KR")}건
-                      {stream.extension ? ` · 이번 추가 ${Number(stream.extension.additionalCount).toLocaleString("ko-KR")} / ${Number(stream.extension.additionalTarget).toLocaleString("ko-KR")}건` : ""}
-                      {stream.stopReason ? ` · ${stream.stopReason}` : ""}
-                      {stream.lastError ? ` · ${stream.lastError}` : ""}
-                    </p>
-                  ))}
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {activeTab === "priceAnalytics" && (
-        <MarketAnalytics authFetchOptions={authFetchOptions} readApiResponse={readApiResponse} />
-      )}
 
       {activeTab === "prediction" && (
         <section className="prediction-page" aria-labelledby="prediction-title">
