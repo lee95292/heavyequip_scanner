@@ -1,6 +1,6 @@
 import csv, json, tempfile, unittest
 from pathlib import Path
-from prediction.retraining_audit import surface, safe_label, review_groups, prepare
+from prediction.retraining_audit import filter_training_price_outliers, surface, safe_label, review_groups, prepare
 
 
 class AuditTest(unittest.TestCase):
@@ -223,6 +223,24 @@ class EquipmentCategoryTest(unittest.TestCase):
         self.assertEqual(model_token("160D7E", "HYUNDAI"), "160D7E")
         self.assertIsNone(model_token("430", "HYUNDAI"))
         self.assertEqual(model_token("D35SEᅳ9", "DEVELON/DOOSAN"), "D35SE-9")
+
+
+class TrainingPriceFilterTest(unittest.TestCase):
+    def test_uses_model_and_local_year_and_preserves_original_rows(self):
+        def row(i, model, year, price):
+            return dict(source_id=i, model_identity=model, manufactured_year=year, price_krw=price)
+
+        rows = [row(i, "VOLVO::EC300E", 2020, 100_000_000 + 500_000 * i) for i in range(12)]
+        rows += [
+            row(20, "VOLVO::EC300E", 2021, 900_000_000),
+            row(21, "VOLVO::EC300E", 2019, 8_000_000),
+            row(22, "VOLVO::EC300E", 2010, 8_000_000),
+            row(23, "VOLVO::EC300EL", 2020, 900_000_000),
+        ]
+        kept, excluded = filter_training_price_outliers(rows)
+        self.assertEqual({r["source_id"]: r["direction"] for r in excluded}, {20:"high", 21:"low"})
+        self.assertEqual({r["source_id"] for r in kept}, {*range(12), 22, 23})
+        self.assertEqual(len(rows), 16)
 
 
 if __name__ == "__main__":

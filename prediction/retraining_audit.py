@@ -10,9 +10,11 @@ import csv
 import datetime as dt
 import hashlib
 import json
+import math
 import re
 import unicodedata
 from pathlib import Path
+from statistics import median
 
 VERSION = "review-queue-v1"
 
@@ -43,6 +45,72 @@ def number(value):
         return v if v == v and abs(v) != float("inf") else None
     except (ValueError, TypeError):
         return None
+
+
+
+PRICE_OUTLIER_POLICY = {
+    "method": "same_model_near_year_log_mad",
+    "year_radius": 2,
+    "minimum_peers": 8,
+    "minimum_price_ratio": 2.5,
+    "mad_multiplier": 4.5,
+    "mad_scale": 1.4826,
+}
+
+
+def filter_training_price_outliers(rows):
+    """Flag unusually priced ads using only other training ads for the same model."""
+    policy = PRICE_OUTLIER_POLICY
+    groups = collections.defaultdict(list)
+    for row in rows:
+        groups[row["model_identity"]].append(row)
+
+    findings = {}
+    for group in groups.values():
+        if len(group) <= policy["minimum_peers"]:
+            continue
+        by_year = collections.defaultdict(list)
+        for row in group:
+            by_year[row["manufactured_year"]].append(
+                (row["source_id"], math.log(row["price_krw"]))
+            )
+        decisions = {}
+        radius = policy["year_radius"]
+        for row in group:
+            source_id = row["source_id"]
+            year = row["manufactured_year"]
+            peers = [
+                value
+                for peer_year in range(year - radius, year + radius + 1)
+                for peer_id, value in by_year[peer_year]
+                if peer_id != source_id
+            ]
+            if len(peers) < policy["minimum_peers"]:
+                continue
+            center = median(peers)
+            deviation = median(abs(price - center) for price in peers)
+            threshold = max(
+                math.log(policy["minimum_price_ratio"]),
+                policy["mad_multiplier"] * policy["mad_scale"] * deviation,
+            )
+            difference = math.log(row["price_krw"]) - center
+            if abs(difference) > threshold:
+                decisions[source_id] = {
+                    "source_id": source_id,
+                    "model_identity": row["model_identity"],
+                    "manufactured_year": year,
+                    "price_krw": row["price_krw"],
+                    "peer_count": len(peers),
+                    "peer_center_krw": round(math.exp(center)),
+                    "threshold_price_ratio": round(math.exp(threshold), 4),
+                    "direction": "high" if difference > 0 else "low",
+                }
+        # A mixed or bimodal group can disagree with itself. Keep the group in
+        # that case, as well as groups that would lose their reference support.
+        if len(decisions) * 4 <= len(group) and len(group) - len(decisions) >= policy["minimum_peers"]:
+            findings.update(decisions)
+
+    return [row for row in rows if row["source_id"] not in findings], list(findings.values())
 
 
 def summarize(rows, current_year):

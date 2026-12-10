@@ -9,6 +9,7 @@ import pandas as pd
 import lightgbm as lgb
 from prediction.training import package_version, sha256_file
 from prediction.domestic_review import suspicious_generation
+from prediction.retraining_audit import PRICE_OUTLIER_POLICY, filter_training_price_outliers
 
 FEATURES = ["model_identity", "manufactured_year", "operating_hours"]
 
@@ -89,6 +90,8 @@ def run(source, output):
     test = [r for r in ordered if r["date"][:10] >= cut2]
     if min(len(train), len(val), len(test)) < 100:
         raise ValueError("Insufficient chronological holdout")
+    train_before_filter = len(train)
+    train, price_outliers = filter_training_price_outliers(train)
     cats = sorted({r["model_identity"] for r in train})
     xs = [frame(v, cats) for v in [train, val, test]]
     ys = [np.array([r["price_krw"] for r in v]) for v in [train, val, test]]
@@ -197,6 +200,15 @@ def run(source, output):
         "deduplicated_rows": n,
         "repeated_rows_removed": len(rows) - n,
         "exclusions": dict(excluded),
+        "training_price_filter": {
+            **PRICE_OUTLIER_POLICY,
+            "applied_to": "train_only",
+            "training_rows_before_filter": train_before_filter,
+            "excluded_rows": len(price_outliers),
+            "excluded_by_direction": dict(collections.Counter(r["direction"] for r in price_outliers)),
+            "excluded_by_model": dict(collections.Counter(r["model_identity"] for r in price_outliers)),
+            "details": "training-price-outliers.json",
+        },
         "split": {
             "method": "latest_per_conservative_entity_then_strict_date_holdout",
             "validation_start": cut1,
@@ -256,6 +268,8 @@ def run(source, output):
     (out / "model_suggestions.json").write_text(
         json.dumps({"format_version": 1, "models": suggestions}, ensure_ascii=False)
     )
+    outlier_report = out / "training-price-outliers.json"
+    outlier_report.write_text(json.dumps(price_outliers, ensure_ascii=False, indent=2))
     manifest.update(
         {
             "feature_importance": {
@@ -287,7 +301,7 @@ def run(source, output):
             "model_suggestions": "model_suggestions.json",
             "artifact_sha256": {
                 name: sha256_file(out / name)
-                for name in ["model.txt", "categories.json", "model_suggestions.json"]
+                for name in ["model.txt", "categories.json", "model_suggestions.json", outlier_report.name]
             },
             "versions": {
                 name: package_version(name)
