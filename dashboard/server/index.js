@@ -1632,6 +1632,7 @@ app.use("/api", requireDashboardAuth);
 require("./specifications.cjs").registerSpecifications(app);
 require("./construction-businesses.cjs").registerConstructionBusinesses(app, getPool);
 require("./focus-scan.cjs").registerFocusScan(app, getPool);
+require("./deals.cjs").registerListingInsights(app, getPool, requestPredictionApi);
 
 app.get("/api/prediction/models", async (req, res) => {
   const query = String(req.query.q || "").trim().slice(0, 100);

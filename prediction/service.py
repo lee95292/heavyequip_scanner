@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
 
+from prediction.listing_insights import listing_features, summarize_training_prices
 from prediction.predictor import PricePredictor
 from prediction.training import sha256_file
 
@@ -21,6 +22,8 @@ from prediction.training import sha256_file
 PROJECT_DIR = Path(__file__).resolve().parent
 DEFAULT_ARTIFACT_ROOT = PROJECT_DIR / "artifacts"
 MAX_REQUEST_BYTES = 16 * 1024
+MAX_DEAL_REQUEST_BYTES = 768 * 1024
+MAX_DEAL_BATCH = 64
 
 
 class RequestValidationError(ValueError):
@@ -83,6 +86,7 @@ class PredictionRuntime:
         self.models_by_name: dict[str, dict[str, Any]] = {}
         self.model_version = ""
         self.trained_at = ""
+        self._training_distributions = None
 
     @property
     def latest_path(self) -> Path:
@@ -150,6 +154,7 @@ class PredictionRuntime:
             }
             self.model_version = predictor.artifact_dir.name
             self.trained_at = str(predictor.manifest.get("trained_at") or "")
+            self._training_distributions = None
             self._latest_signature = signature
 
     def public_model(self, item: dict[str, Any]) -> dict[str, Any]:
@@ -174,6 +179,65 @@ class PredictionRuntime:
 
     def suggestions(self, query: str, limit: int) -> list[dict[str, Any]]:
         return self.suggestion_snapshot(query, limit)["items"]
+
+    def training_price_distributions(self) -> dict[str, Any]:
+        with self._lock:
+            self.ensure_loaded()
+            if self._training_distributions is None:
+                if self.predictor.manifest.get("format_version") != 2:
+                    raise RuntimeError("training price distributions are unavailable")
+                path = self.predictor.artifact_dir / "members.json"
+                checksum = self.predictor.manifest.get("artifact_sha256", {}).get(path.name)
+                if checksum and sha256_file(path) != checksum:
+                    raise ValueError("training data checksum mismatch")
+                self._training_distributions = summarize_training_prices(
+                    json.loads(path.read_text(encoding="utf-8")), self.models
+                )
+            return {"modelVersion": self.model_version, "items": self._training_distributions}
+
+    def score_deal_listings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        rows = payload.get("items")
+        if not isinstance(rows, list) or len(rows) > MAX_DEAL_BATCH:
+            raise RequestValidationError("매물 묶음이 올바르지 않습니다.")
+        with self._lock:
+            self.ensure_loaded()
+            if self.predictor.manifest.get("format_version") != 2:
+                raise RuntimeError("exact listing model identity is unavailable")
+            if payload.get("modelVersion") not in (None, self.model_version):
+                raise StaleModelError("가격 모델 버전이 변경되었습니다.")
+            by_identity = {model["_features"]["model_identity"]: model for model in self.models}
+            accepted = []
+            skipped = {"unmatchedModel": 0, "missingYearOrHours": 0, "outsideModelYears": 0}
+            for row in rows:
+                if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+                    raise RequestValidationError("매물 식별자가 필요합니다.")
+                features, issue = listing_features(row)
+                if issue:
+                    skipped[issue] += 1
+                    continue
+                model = by_identity.get(features["model_identity"])
+                if model is None:
+                    skipped["unmatchedModel"] += 1
+                    continue
+                if not model["yearMin"] <= features["manufactured_year"] <= model["yearMax"]:
+                    skipped["outsideModelYears"] += 1
+                    continue
+                accepted.append((row["id"], features, model))
+            items = []
+            if accepted:
+                from pandas import DataFrame
+                predictions = self.predictor.predict_frame(DataFrame([features for _, features, _ in accepted]))
+                for (id_value, features, model), price in zip(accepted, predictions["predicted_price_krw"], strict=True):
+                    items.append({
+                        "id": id_value,
+                        "modelName": model["modelName"],
+                        "manufacturer": model["manufacturer"],
+                        "sampleCount": model["sampleCount"],
+                        "manufacturedYear": features["manufactured_year"],
+                        "operatingHours": features["operating_hours"],
+                        "predictedPriceKrw": int(price),
+                    })
+            return {"modelVersion": self.model_version, "items": items, "skipped": skipped}
 
     def predict(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
@@ -304,6 +368,9 @@ class PredictionHandler(BaseHTTPRequestHandler):
                     {"ok": True, "modelVersion": self.runtime.model_version},
                 )
                 return
+            if parsed.path == "/training-price-distributions":
+                self._json(HTTPStatus.OK, self.runtime.training_price_distributions())
+                return
             if parsed.path == "/models":
                 query = str((parse_qs(parsed.query).get("q") or [""])[0])[:100]
                 raw_limit = str((parse_qs(parsed.query).get("limit") or ["12"])[0])
@@ -321,17 +388,20 @@ class PredictionHandler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "prediction_unavailable"})
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib handler contract
-        if urlparse(self.path).path != "/predict":
+        route = urlparse(self.path).path
+        if route not in ("/predict", "/deal-scores"):
             self._json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
             return
         try:
             length = int(self.headers.get("content-length") or 0)
-            if length <= 0 or length > MAX_REQUEST_BYTES:
+            max_bytes = MAX_DEAL_REQUEST_BYTES if route == "/deal-scores" else MAX_REQUEST_BYTES
+            if length <= 0 or length > max_bytes:
                 raise RequestValidationError("요청 크기가 올바르지 않습니다.")
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(payload, dict):
                 raise RequestValidationError("JSON 객체가 필요합니다.")
-            self._json(HTTPStatus.OK, self.runtime.predict(payload))
+            result = self.runtime.score_deal_listings(payload) if route == "/deal-scores" else self.runtime.predict(payload)
+            self._json(HTTPStatus.OK, result)
         except StaleModelError as error:
             self._json(HTTPStatus.CONFLICT, {"error": str(error)})
         except RequestValidationError as error:

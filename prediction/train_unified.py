@@ -268,6 +268,7 @@ def run(source, output):
     (out / "model_suggestions.json").write_text(
         json.dumps({"format_version": 1, "models": suggestions}, ensure_ascii=False)
     )
+    (out / "members.json").write_text(json.dumps(members, ensure_ascii=False, indent=2))
     outlier_report = out / "training-price-outliers.json"
     outlier_report.write_text(json.dumps(price_outliers, ensure_ascii=False, indent=2))
     manifest.update(
@@ -301,7 +302,7 @@ def run(source, output):
             "model_suggestions": "model_suggestions.json",
             "artifact_sha256": {
                 name: sha256_file(out / name)
-                for name in ["model.txt", "categories.json", "model_suggestions.json", outlier_report.name]
+                for name in ["model.txt", "categories.json", "model_suggestions.json", "members.json", outlier_report.name]
             },
             "versions": {
                 name: package_version(name)
@@ -311,7 +312,6 @@ def run(source, output):
     )
     for name, obj in [
         ("manifest.json", manifest),
-        ("members.json", members),
         ("per-model-metrics.json", by_model),
     ]:
         (out / name).write_text(json.dumps(obj, ensure_ascii=False, indent=2))

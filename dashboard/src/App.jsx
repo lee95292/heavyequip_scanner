@@ -1,3 +1,4 @@
+import { DealListings, TrainingPriceDistributions } from "./ListingInsights";
 import Specifications from "./Specifications";
 import ConstructionBusinesses from "./ConstructionBusinesses";
 import FocusScan from "./FocusScan";
@@ -19,8 +20,10 @@ const TASK_STATUS_OPTIONS = [
 ];
 
 const MAIN_TABS = [
+  { id: "deals", label: "알짜매물" },
   { id: "listings", label: "매물 목록" },
   { id: "prediction", label: "가격 예측" },
+  { id: "trainingPrices", label: "연식별 호가" },
   { id: "focusScan", label: "집중탐색" },
   { id: "specifications", label: "제원표" }
 ];
@@ -288,7 +291,7 @@ function isCsvResponse(response) {
 
 function App() {
   const initialOwnerPhone = ownerPhoneFromLocation();
-  const [activeTab, setActiveTab] = useState(initialOwnerPhone ? "ownerDetail" : "listings");
+  const [activeTab, setActiveTab] = useState(initialOwnerPhone ? "ownerDetail" : "deals");
   const additionalTab = activeTab === "ownerDetail"
     ? "owners"
     : ADDITIONAL_TABS.find(({ id }) => id === activeTab)?.id;
@@ -1076,6 +1079,8 @@ function App() {
           ))}
         </nav>
       )}
+      {activeTab === "deals" && <DealListings authFetchOptions={authFetchOptions} readApiResponse={readApiResponse} />}
+      {activeTab === "trainingPrices" && <TrainingPriceDistributions authFetchOptions={authFetchOptions} readApiResponse={readApiResponse} />}
       {activeTab === "specifications" && <Specifications authFetchOptions={authFetchOptions} />}
       {activeTab === "constructionBusinesses" && <ConstructionBusinesses authFetchOptions={authFetchOptions} />}
       {activeTab === "focusScan" && <FocusScan authFetchOptions={authFetchOptions} />}
