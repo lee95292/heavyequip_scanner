@@ -101,7 +101,7 @@ function cheaperListing(listing, prediction) {
   if (!Number.isSafeInteger(price) || price <= listing.askingPriceKrw) return null;
   const savingsKrw = price - listing.askingPriceKrw;
   const savingsPercent = savingsKrw * 100 / price;
-  return savingsPercent >= 1 ? { ...listing, ...prediction, savingsKrw, savingsPercent } : null;
+  return { ...listing, ...prediction, savingsKrw, savingsPercent };
 }
 
 async function queryDeals(getPool, predict, now) {

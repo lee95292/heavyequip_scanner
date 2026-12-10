@@ -14,6 +14,7 @@ const DISPLAY_BRANDS = {
   BOBCAT: "밥캣"
 };
 const discountKey = "heavyequip_deal_min_discount";
+const maxDiscount = 50;
 const counts = new Intl.NumberFormat("ko-KR");
 const stamp = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit" });
 const displayBrand = (make) => DISPLAY_BRANDS[make] || make || "";
@@ -65,8 +66,9 @@ function useInsights(url, authFetchOptions, readApiResponse, pollMs = 0) {
 
 function initialDiscount() {
   try {
-    const saved = Number(window.localStorage.getItem(discountKey));
-    if (Number.isInteger(saved) && saved >= 1 && saved <= 10) return saved;
+    const value = window.localStorage.getItem(discountKey);
+    const saved = value === null ? NaN : Number(value);
+    if (Number.isInteger(saved) && saved >= 0 && saved <= maxDiscount) return saved;
   } catch { /* the filter is still usable when storage is disabled */ }
   return 5;
 }
@@ -94,9 +96,9 @@ export function DealListings({ authFetchOptions, readApiResponse }) {
       <div className="deal-controls">
         <div className="deal-threshold">
           <label htmlFor="deal-minimum">최소 할인율 <output htmlFor="deal-minimum">{minimum}%</output></label>
-          <input id="deal-minimum" type="range" min="1" max="10" step="1" value={minimum}
+          <input id="deal-minimum" type="range" min="0" max={maxDiscount} step="1" value={minimum}
             aria-valuetext={`${minimum}% 이상`} onChange={updateMinimum} />
-          <div className="range-endpoints" aria-hidden="true"><span>1%</span><span>10%</span></div>
+          <div className="range-endpoints" aria-hidden="true"><span>0%</span><span>{maxDiscount}%</span></div>
         </div>
         {data && (
           <div className="deal-counts">
@@ -132,7 +134,7 @@ export function DealListings({ authFetchOptions, readApiResponse }) {
               <dl className="deal-prices">
                 <div><dt>매물 호가</dt><dd>{formatPrice(item.askingPriceKrw)}</dd></div>
                 <div><dt>예측 호가</dt><dd>{formatPrice(item.predictedPriceKrw)}</dd></div>
-                <div className="deal-savings"><dt>예측가 대비</dt><dd>{item.savingsPercent.toFixed(1)}% 낮음</dd><small>{formatPrice(item.savingsKrw)} 차이</small></div>
+                <div className="deal-savings"><dt>예측가 대비</dt><dd>{item.savingsPercent < 0.1 ? "<0.1" : item.savingsPercent.toFixed(1)}% 낮음</dd><small>{formatPrice(item.savingsKrw)} 차이</small></div>
               </dl>
               {item.link && <a className="insight-button" href={item.link} target="_blank" rel="noreferrer">원문 매물 보기 <span aria-hidden="true">↗</span></a>}
             </article>

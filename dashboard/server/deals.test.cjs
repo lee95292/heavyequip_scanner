@@ -16,7 +16,8 @@ test("KST crawl day, latest listing, category, sale price and threshold", async 
     { ...base, id: 4, pid: "13", raw_json: { trade_type: "삽니다" } },
     { ...base, id: 5, pid: "14", category_name: "불도저", price: "1억 500만원", price_krw: 105_000_000 },
     { ...base, id: 6, pid: "15", price: "가격협의" },
-    { ...base, id: 7, pid: "16", price: "9,950만원", price_krw: 99_500_000 }
+    { ...base, id: 7, pid: "16", price: "9,950만원", price_krw: 99_500_000 },
+    { ...base, id: 8, pid: "17", price: "1억원", price_krw: 100_000_000 }
   ];
   const db = { execute: async (_sql, parameters) => {
     assert.deepEqual(parameters, ["그린중기", "2026-12-11", "2026-12-12"]);
@@ -25,16 +26,15 @@ test("KST crawl day, latest listing, category, sale price and threshold", async 
   const predict = async (route, options) => {
     assert.equal(route, "/deal-scores");
     const items = JSON.parse(options.body).items;
-    assert.deepEqual(items.map((item) => item.id), ["1", "5", "7"]);
+    assert.deepEqual(items.map((item) => item.id), ["1", "5", "7", "8"]);
     return { status: 200, payload: {
       modelVersion: "test",
       items: items.map(({ id }) => ({ id, predictedPriceKrw: 100_000_000 }))
     }};
   };
   const report = await queryDeals(() => db, predict, new Date("2026-12-10T15:20:00Z"));
-  assert.equal(report.considered, 4);
+  assert.equal(report.considered, 5);
   assert.equal(report.invalidPrice, 1);
-  assert.equal(report.scored, 3);
-  assert.equal(report.items.length, 1);
-  assert.equal(report.items[0].savingsPercent, 5);
+  assert.equal(report.scored, 4);
+  assert.deepEqual(report.items.map(({ id, savingsPercent }) => [id, savingsPercent]), [["1", 5], ["7", 0.5]]);
 });
