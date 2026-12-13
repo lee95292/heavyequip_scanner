@@ -842,7 +842,9 @@ def upsert_records(config: MySQLConfig, records: Iterable[dict[str, Any]], *, co
                     %(exchange_rate_krw)s, %(exchange_rate_date)s, %(contact)s, %(posted_date)s,
                     %(posted_at)s, %(crawled_at)s, %(manufacturer)s, %(manufactured_ym)s,
                     %(location)s, %(seller)s, %(status)s, %(view_count)s,
-                    %(raw_json)s, %(payload_json)s
+                    %(raw_json)s, %(payload_json)s,
+                    %(deal_first_date)s, %(deal_estimate_krw)s, %(deal_discount_bp)s,
+                    %(deal_details)s, UNHEX(%(deal_input_hash)s)
                 )
                 ON DUPLICATE KEY UPDATE
                     origin=VALUES(origin),
