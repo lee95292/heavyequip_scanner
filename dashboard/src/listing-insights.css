@@ -25,7 +25,7 @@
   align-items: center;
   justify-content: space-between;
 }
-.insight-heading h2, .distribution-card h3, .deal-card h3 { margin: 0; }
+.insight-heading h2, .distribution-card h3 { margin: 0; }
 .insight-heading p, .deal-item p { margin: 4px 0 0; color: #4e6171; }
 .insight-button {
   display: inline-flex;
@@ -55,7 +55,9 @@
   align-items: center;
   gap: 24px;
 }
-.deal-date label { display: block; margin-bottom: 6px; font-weight: 800; }
+.deal-periods { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.deal-periods .insight-button { padding-inline: 8px; font-size: .9rem; }
+.deal-periods .insight-button[aria-pressed="true"] { background: #195f82; border-color: #195f82; color: #fff; }
 .deal-date select {
   width: 100%;
   min-height: 44px;
@@ -75,8 +77,12 @@
 .deal-counts strong { font-size: 1.25rem; color: #174e6c; }
 .deal-counts small { display: block; }
 .deal-list, .distribution-list { display: grid; gap: 12px; min-width: 0; }
+.deal-groups { display: grid; gap: 24px; min-width: 0; }
+.deal-group-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.deal-group-heading h3 { margin: 0; font-size: 1.1rem; }
+.deal-group-heading span { color: #526579; font-size: .9rem; }
 .deal-card { display: grid; gap: 16px; grid-template-columns: minmax(220px, 2fr) minmax(300px, 3fr) auto; align-items: center; }
-.deal-card h3 { margin-top: 3px; }
+.deal-card h3, .deal-card h4 { margin: 3px 0 0; font-size: 1.17rem; }
 .deal-category { color: #486579; font-size: .85rem; }
 .deal-original-title { overflow-wrap: anywhere; }
 .deal-prices, .distribution-summary { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }

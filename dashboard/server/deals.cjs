@@ -7,6 +7,17 @@ function parseDate(value, today) {
   return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value ? value : null;
 }
 
+function parseDealPeriod({ date, days }, today) {
+  if (days === undefined) {
+    const selectedDate = parseDate(date, today);
+    return selectedDate ? { date: selectedDate, startDate: selectedDate, days: 1 } : null;
+  }
+  if (date !== undefined || (days !== "7" && days !== "30")) return null;
+  const start = new Date(`${today}T00:00:00Z`);
+  start.setUTCDate(start.getUTCDate() - Number(days) + 1);
+  return { date: today, startDate: start.toISOString().slice(0, 10), days: Number(days) };
+}
+
 function sourceLink(value) {
   try {
     const url = new URL(value);
@@ -17,26 +28,26 @@ function sourceLink(value) {
   return "";
 }
 
-const LATEST_FOR_DAY = `
+const LATEST_PER_DATE = `
   SELECT id, ROW_NUMBER() OVER (
-    PARTITION BY COALESCE(CONCAT('pid:', NULLIF(pid, '')), CONCAT('id:', id))
+    PARTITION BY deal_first_date, COALESCE(CONCAT('pid:', NULLIF(pid, '')), CONCAT('id:', id))
     ORDER BY crawled_at DESC, id DESC
   ) AS row_number_for_pid
   FROM listings
-  WHERE deal_first_date = ? AND source_site = '그린중기'
+  WHERE deal_first_date BETWEEN ? AND ? AND source_site = '그린중기'
 `;
 
-async function queryStoredDeals(db, date, today) {
+async function queryStoredDeals(db, period, today) {
   const [[rows], [dates]] = await Promise.all([
     db.execute(`
-      WITH newest AS (${LATEST_FOR_DAY})
+      WITH newest AS (${LATEST_PER_DATE})
       SELECT l.id, l.listing_name, l.model_name, l.category_name, l.location, l.detail_url,
              l.posted_at, l.posted_date, l.crawled_at, l.price_krw,
-             l.deal_estimate_krw, l.deal_discount_bp, l.deal_details
+             l.deal_first_date, l.deal_estimate_krw, l.deal_discount_bp, l.deal_details
       FROM newest JOIN listings l ON l.id = newest.id
       WHERE newest.row_number_for_pid = 1
       ORDER BY l.deal_discount_bp DESC, l.id DESC
-    `, [date]),
+    `, [period.startDate, period.date]),
     db.execute(`
       SELECT DISTINCT deal_first_date AS date
       FROM listings
@@ -62,6 +73,7 @@ async function queryStoredDeals(db, date, today) {
       link: sourceLink(row.detail_url),
       postedAt: row.posted_at || row.posted_date || "",
       crawledAt: row.crawled_at,
+      firstCollectedDate: row.deal_first_date,
       modelName: comparison.modelName,
       manufacturer: comparison.manufacturer,
       manufacturedYear: comparison.manufacturedYear,
@@ -76,9 +88,10 @@ async function queryStoredDeals(db, date, today) {
       savingsPercent: (estimate - asking) * 100 / estimate
     });
   }
-  items.sort((a, b) => b.savingsPercent - a.savingsPercent || b.savingsKrw - a.savingsKrw);
+  items.sort((a, b) => b.firstCollectedDate.localeCompare(a.firstCollectedDate)
+    || b.savingsPercent - a.savingsPercent || b.savingsKrw - a.savingsKrw);
   return {
-    date, today, availableDates: dates.map(row => row.date),
+    ...period, today, availableDates: dates.map(row => row.date),
     updatedAt: new Date().toISOString(), considered: rows.length, scored, items
   };
 }
@@ -87,13 +100,13 @@ function registerListingInsights(app, getPool, predict) {
   app.get("/api/deals", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const today = KST.format(new Date());
-    const date = parseDate(req.query.date, today);
-    if (!date) {
-      res.status(400).json({ error: "오늘 또는 이전 수집일을 선택해 주세요." });
+    const period = parseDealPeriod(req.query, today);
+    if (!period) {
+      res.status(400).json({ error: "오늘, 최근 7일·30일 또는 이전 수집일을 선택해 주세요." });
       return;
     }
     try {
-      res.json(await queryStoredDeals(getPool(), date, today));
+      res.json(await queryStoredDeals(getPool(), period, today));
     } catch (error) {
       console.error(`[dashboard] saved deal lookup failed: ${error.message}`);
       res.status(503).json({ error: "저장된 알짜매물을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요." });
@@ -113,4 +126,4 @@ function registerListingInsights(app, getPool, predict) {
   });
 }
 
-module.exports = { registerListingInsights, queryStoredDeals, parseDate };
+module.exports = { registerListingInsights, queryStoredDeals, parseDealPeriod };

@@ -15,6 +15,11 @@ const DISPLAY_BRANDS = {
 };
 const discountKey = "heavyequip_deal_min_discount";
 const maxDiscount = 50;
+const dealPeriods = [
+  { value: "", label: "오늘" },
+  { value: "7", label: "최근 7일" },
+  { value: "30", label: "최근 30일" }
+];
 const counts = new Intl.NumberFormat("ko-KR");
 const stamp = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit" });
 const displayBrand = (make) => DISPLAY_BRANDS[make] || make || "";
@@ -73,13 +78,42 @@ function initialDiscount() {
   return 5;
 }
 
+function DealCard({ item, heading: Heading }) {
+  return (
+    <article className="deal-card">
+      <div className="deal-item">
+        <span className="deal-category">{item.categoryName}</span>
+        <Heading>{displayBrand(item.manufacturer)} {item.modelName}</Heading>
+        {item.title && <p className="deal-original-title">{item.title}</p>}
+        <p>{item.manufacturedYear}년식 · {counts.format(item.operatingHours)}시간{item.location ? ` · ${item.location}` : ""}</p>
+        <small>{item.postedAt ? `등록 ${item.postedAt.slice(0, 10)} · ` : ""}학습 {counts.format(item.sampleCount)}건{item.retrospective ? " · 과거 매물 재산정" : ""}</small>
+      </div>
+      <dl className="deal-prices">
+        <div><dt>매물 호가</dt><dd>{formatPrice(item.askingPriceKrw)}</dd></div>
+        <div><dt>예측 호가</dt><dd>{formatPrice(item.predictedPriceKrw)}</dd></div>
+        <div className="deal-savings"><dt>예측가 대비</dt><dd>{item.savingsPercent < 0.1 ? "<0.1" : item.savingsPercent.toFixed(1)}% 낮음</dd><small>{formatPrice(item.savingsKrw)} 차이</small></div>
+      </dl>
+      {item.link && <a className="insight-button" href={item.link} target="_blank" rel="noreferrer">원문 매물 보기 <span aria-hidden="true">↗</span></a>}
+    </article>
+  );
+}
+
 export function DealListings({ authFetchOptions, readApiResponse }) {
   const [minimum, setMinimum] = useState(initialDiscount);
-  const [date, setDate] = useState("");
-  const endpoint = date ? `/api/deals?date=${encodeURIComponent(date)}` : "/api/deals";
-  const { data: response, pending, error, reload } = useInsights(endpoint, authFetchOptions, readApiResponse, date ? 0 : 60_000);
-  const data = response && response.date === (date || response.today) ? response : null;
+  const [period, setPeriod] = useState("");
+  const days = period === "7" || period === "30" ? Number(period) : 1;
+  const isRange = days > 1;
+  const date = isRange ? "" : period;
+  const query = isRange ? `?days=${days}` : date ? `?date=${encodeURIComponent(date)}` : "";
+  const { data: response, pending, error, reload } = useInsights(`/api/deals${query}`, authFetchOptions, readApiResponse, period ? 0 : 60_000);
+  const data = response?.days === days && response.date === (date || response.today) ? response : null;
   const items = (data?.items || []).filter((item) => item.discountBp >= minimum * 100);
+  const groups = new Map();
+  for (const item of items) {
+    const day = item.firstCollectedDate;
+    if (!groups.has(day)) groups.set(day, []);
+    groups.get(day).push(item);
+  }
   const updateMinimum = (event) => {
     const next = Number(event.target.value);
     setMinimum(next);
@@ -98,9 +132,15 @@ export function DealListings({ authFetchOptions, readApiResponse }) {
 
       <div className="deal-controls">
         <div className="deal-date">
-          <label htmlFor="deal-date">최초 수집일</label>
-          <select id="deal-date" value={date} onChange={(event) => setDate(event.target.value)}>
-            <option value="">오늘{response?.today ? ` (${response.today})` : ""}</option>
+          <div className="deal-periods" role="group" aria-label="조회 기간">
+            {dealPeriods.map(({ value, label }) => (
+              <button className="insight-button" key={label} type="button" aria-pressed={period === value}
+                onClick={() => setPeriod(value)}>{label}</button>
+            ))}
+          </div>
+          <label className="insight-visually-hidden" htmlFor="deal-date">최초 수집일</label>
+          <select id="deal-date" value={date} onChange={(event) => setPeriod(event.target.value)}>
+            <option value="" disabled>이전 날짜 선택</option>
             {(response?.availableDates || []).map((day) => <option key={day} value={day}>{day}</option>)}
           </select>
         </div>
@@ -113,7 +153,8 @@ export function DealListings({ authFetchOptions, readApiResponse }) {
         {data && (
           <div className="deal-counts">
             <p role="status"><strong>{counts.format(items.length)}건</strong> · 예측가보다 {minimum}% 이상 저렴</p>
-            <small>{data.date} 최초 수집 · 수집 {counts.format(data.considered)}건 · 가격 비교 {counts.format(data.scored)}건</small>
+            <small>{isRange ? `${data.startDate} ~ ${data.date}` : `${data.date} 최초 수집`}</small>
+            <small>수집 {counts.format(data.considered)}건 · 가격 비교 {counts.format(data.scored)}건</small>
             <small>최근 확인 {stamp.format(new Date(data.updatedAt))} (한국시간)</small>
           </div>
         )}
@@ -124,30 +165,24 @@ export function DealListings({ authFetchOptions, readApiResponse }) {
       {data && !items.length && (
         <div className="state">
           {data.considered === 0
-            ? "선택한 날에 최초 수집된 매물이 없습니다."
+            ? "선택한 기간에 최초 수집된 매물이 없습니다."
             : data.scored === 0
-              ? "선택한 날에 가격 비교가 저장된 매물이 없습니다."
+              ? "선택한 기간에 가격 비교가 저장된 매물이 없습니다."
               : `예측가보다 ${minimum}% 이상 저렴한 매물이 없습니다.`}
         </div>
       )}
       {items.length > 0 && (
-        <div className="deal-list">
-          {items.map((item) => (
-            <article className="deal-card" key={item.id}>
-              <div className="deal-item">
-                <span className="deal-category">{item.categoryName}</span>
-                <h3>{displayBrand(item.manufacturer)} {item.modelName}</h3>
-                {item.title && <p className="deal-original-title">{item.title}</p>}
-                <p>{item.manufacturedYear}년식 · {counts.format(item.operatingHours)}시간{item.location ? ` · ${item.location}` : ""}</p>
-                <small>{item.postedAt ? `등록 ${item.postedAt.slice(0, 10)} · ` : ""}학습 {counts.format(item.sampleCount)}건{item.retrospective ? " · 과거 매물 재산정" : ""}</small>
-              </div>
-              <dl className="deal-prices">
-                <div><dt>매물 호가</dt><dd>{formatPrice(item.askingPriceKrw)}</dd></div>
-                <div><dt>예측 호가</dt><dd>{formatPrice(item.predictedPriceKrw)}</dd></div>
-                <div className="deal-savings"><dt>예측가 대비</dt><dd>{item.savingsPercent < 0.1 ? "<0.1" : item.savingsPercent.toFixed(1)}% 낮음</dd><small>{formatPrice(item.savingsKrw)} 차이</small></div>
-              </dl>
-              {item.link && <a className="insight-button" href={item.link} target="_blank" rel="noreferrer">원문 매물 보기 <span aria-hidden="true">↗</span></a>}
-            </article>
+        <div className="deal-groups">
+          {Array.from(groups, ([day, deals]) => (
+            <section className="deal-list" key={day} aria-labelledby={isRange ? `deals-${day}` : undefined}>
+              {isRange && (
+                <header className="deal-group-heading">
+                  <h3 id={`deals-${day}`}><time dateTime={day}>{day}</time></h3>
+                  <span>{counts.format(deals.length)}건</span>
+                </header>
+              )}
+              {deals.map((item) => <DealCard key={item.id} item={item} heading={isRange ? "h4" : "h3"} />)}
+            </section>
           ))}
         </div>
       )}
