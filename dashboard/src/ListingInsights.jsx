@@ -75,8 +75,11 @@ function initialDiscount() {
 
 export function DealListings({ authFetchOptions, readApiResponse }) {
   const [minimum, setMinimum] = useState(initialDiscount);
-  const { data, pending, error, reload } = useInsights("/api/deals", authFetchOptions, readApiResponse, 60_000);
-  const items = (data?.items || []).filter((item) => item.savingsPercent >= minimum);
+  const [date, setDate] = useState("");
+  const endpoint = date ? `/api/deals?date=${encodeURIComponent(date)}` : "/api/deals";
+  const { data: response, pending, error, reload } = useInsights(endpoint, authFetchOptions, readApiResponse, date ? 0 : 60_000);
+  const data = response && response.date === (date || response.today) ? response : null;
+  const items = (data?.items || []).filter((item) => item.discountBp >= minimum * 100);
   const updateMinimum = (event) => {
     const next = Number(event.target.value);
     setMinimum(next);
@@ -88,12 +91,19 @@ export function DealListings({ authFetchOptions, readApiResponse }) {
       <header className="insight-heading">
         <div>
           <h2 id="deals-title">알짜매물</h2>
-          <p>오늘 수집한 국내 굴삭기·불도저 중 같은 모델의 연식과 사용시간을 반영한 예측가보다 저렴한 매물입니다.</p>
+          <p>국내 굴삭기·불도저 중 같은 모델의 연식과 사용시간을 반영한 예측가보다 저렴한 매물을 최초 수집일별로 볼 수 있습니다.</p>
         </div>
         <button className="insight-button" type="button" onClick={reload} disabled={pending}>새로고침</button>
       </header>
 
       <div className="deal-controls">
+        <div className="deal-date">
+          <label htmlFor="deal-date">최초 수집일</label>
+          <select id="deal-date" value={date} onChange={(event) => setDate(event.target.value)}>
+            <option value="">오늘{response?.today ? ` (${response.today})` : ""}</option>
+            {(response?.availableDates || []).map((day) => <option key={day} value={day}>{day}</option>)}
+          </select>
+        </div>
         <div className="deal-threshold">
           <label htmlFor="deal-minimum">최소 할인율 <output htmlFor="deal-minimum">{minimum}%</output></label>
           <input id="deal-minimum" type="range" min="0" max={maxDiscount} step="1" value={minimum}
@@ -103,20 +113,20 @@ export function DealListings({ authFetchOptions, readApiResponse }) {
         {data && (
           <div className="deal-counts">
             <p role="status"><strong>{counts.format(items.length)}건</strong> · 예측가보다 {minimum}% 이상 저렴</p>
-            <small>{data.date} 수집 · 대상 {counts.format(data.considered)}건 중 가격 비교 {counts.format(data.scored)}건</small>
+            <small>{data.date} 최초 수집 · 수집 {counts.format(data.considered)}건 · 가격 비교 {counts.format(data.scored)}건</small>
             <small>최근 확인 {stamp.format(new Date(data.updatedAt))} (한국시간)</small>
           </div>
         )}
       </div>
 
-      {pending && !data && <div className="state" role="status">오늘 수집한 매물을 비교하고 있습니다.</div>}
+      {pending && !data && <div className="state" role="status">저장된 매물 비교 결과를 불러오고 있습니다.</div>}
       {error && <div className="state error" role="alert">{error}</div>}
       {data && !items.length && (
         <div className="state">
           {data.considered === 0
-            ? "오늘 수집된 대상 매물이 아직 없습니다."
+            ? "선택한 날에 최초 수집된 매물이 없습니다."
             : data.scored === 0
-              ? "오늘 대상 매물 중 모델명·연식·사용시간·가격을 확인해 비교할 수 있는 매물이 아직 없습니다."
+              ? "선택한 날에 가격 비교가 저장된 매물이 없습니다."
               : `예측가보다 ${minimum}% 이상 저렴한 매물이 없습니다.`}
         </div>
       )}
@@ -129,7 +139,7 @@ export function DealListings({ authFetchOptions, readApiResponse }) {
                 <h3>{displayBrand(item.manufacturer)} {item.modelName}</h3>
                 {item.title && <p className="deal-original-title">{item.title}</p>}
                 <p>{item.manufacturedYear}년식 · {counts.format(item.operatingHours)}시간{item.location ? ` · ${item.location}` : ""}</p>
-                <small>{item.postedAt ? `등록 ${item.postedAt.slice(0, 10)} · ` : ""}학습 {counts.format(item.sampleCount)}건</small>
+                <small>{item.postedAt ? `등록 ${item.postedAt.slice(0, 10)} · ` : ""}학습 {counts.format(item.sampleCount)}건{item.retrospective ? " · 과거 매물 재산정" : ""}</small>
               </div>
               <dl className="deal-prices">
                 <div><dt>매물 호가</dt><dd>{formatPrice(item.askingPriceKrw)}</dd></div>

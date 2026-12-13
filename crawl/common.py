@@ -14,6 +14,7 @@ from typing import Any, Iterable, Optional
 
 import pymysql
 from crawl.model_catalog import CAT_ALIAS_KEYS, CAT_BRAND, is_cat_family, match_cat, model_pattern
+from crawl.deal_comparisons import COMPARISON_COLUMNS, SOURCE_SITE as COMPARISON_SITE, score_comparisons
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -397,6 +398,20 @@ def ensure_database(config: MySQLConfig) -> None:
             for column, statement in migrations.items():
                 if column not in existing_columns:
                     cursor.execute(statement)
+            ensure_deal_schema(cursor, existing_columns)
+
+
+def ensure_deal_schema(cursor, existing_columns=None):
+    if existing_columns is None:
+        cursor.execute("SHOW COLUMNS FROM listings")
+        existing_columns = {row["Field"] for row in cursor.fetchall()}
+    missing = [f"ADD COLUMN {column} {definition}" for column, definition in COMPARISON_COLUMNS.items()
+               if column not in existing_columns]
+    if missing:
+        cursor.execute("ALTER TABLE listings " + ", ".join(missing))
+    cursor.execute("SHOW INDEX FROM listings WHERE Key_name = 'idx_listings_deal_date'")
+    if cursor.fetchone() is None:
+        cursor.execute("ALTER TABLE listings ADD KEY idx_listings_deal_date (deal_first_date, deal_discount_bp)")
 
 
 def ensure_crawl_queue(config: MySQLConfig) -> None:
@@ -805,6 +820,8 @@ def upsert_records(config: MySQLConfig, records: Iterable[dict[str, Any]], *, co
         return 0
     if connection is None:
         ensure_database(config)
+    records = [enrich_record(record) for record in records]
+    comparisons = score_comparisons(records)
     print(f"[db] upsert start: {len(records)} records")
     with (nullcontext(connection) if connection is not None else mysql_connect(config, config.database)) as conn:
         with conn.cursor() as cursor:
@@ -815,7 +832,8 @@ def upsert_records(config: MySQLConfig, records: Iterable[dict[str, Any]], *, co
                     description, price, price_krw, sale_currency, sale_price,
                     exchange_rate_krw, exchange_rate_date, contact, posted_date, posted_at,
                     crawled_at, manufacturer, manufactured_ym, location, seller, status,
-                    view_count, raw_json, payload_json
+                    view_count, raw_json, payload_json,
+                    deal_first_date, deal_estimate_krw, deal_discount_bp, deal_details, deal_input_hash
                 ) VALUES (
                     %(content_hash)s, %(origin)s, %(source_site)s, %(crawl_url)s,
                     %(detail_url)s, %(pid)s, %(category_code)s, %(category_name)s,
@@ -856,10 +874,18 @@ def upsert_records(config: MySQLConfig, records: Iterable[dict[str, Any]], *, co
                     view_count=VALUES(view_count),
                     raw_json=VALUES(raw_json),
                     payload_json=VALUES(payload_json),
+                    deal_first_date=COALESCE(deal_first_date,
+                        LEAST(DATE(created_at), VALUES(deal_first_date)), VALUES(deal_first_date)),
+                    deal_estimate_krw=IF(deal_input_hash=VALUES(deal_input_hash) AND deal_details IS NOT NULL,
+                        deal_estimate_krw, VALUES(deal_estimate_krw)),
+                    deal_discount_bp=IF(deal_input_hash=VALUES(deal_input_hash) AND deal_details IS NOT NULL,
+                        deal_discount_bp, VALUES(deal_discount_bp)),
+                    deal_details=IF(deal_input_hash=VALUES(deal_input_hash) AND deal_details IS NOT NULL,
+                        deal_details, VALUES(deal_details)),
+                    deal_input_hash=VALUES(deal_input_hash),
                     updated_at=CURRENT_TIMESTAMP
             """
-            for record in records:
-                enriched = enrich_record(record)
+            for enriched, comparison in zip(records, comparisons, strict=True):
                 payload = {
                     "content_hash": enriched.get("content_hash"),
                     "origin": enriched.get("origin"),
@@ -891,6 +917,8 @@ def upsert_records(config: MySQLConfig, records: Iterable[dict[str, Any]], *, co
                     "view_count": nullable_int(enriched.get("view_count")),
                     "raw_json": json.dumps(enriched.get("raw"), ensure_ascii=False, sort_keys=True),
                     "payload_json": json.dumps(enriched, ensure_ascii=False, sort_keys=True),
+                    "deal_first_date": mysql_date(enriched.get("crawled_at")) if enriched.get("source_site") == COMPARISON_SITE else None,
+                    **comparison,
                 }
                 cursor.execute(sql, payload)
     print(f"[db] upsert done: {len(records)} records")

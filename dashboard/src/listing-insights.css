@@ -45,15 +45,26 @@
   cursor: pointer;
 }
 .insight-button:disabled { opacity: .65; cursor: default; }
-.insight-button:focus-visible, .distribution-filter input:focus-visible, .deal-controls input:focus-visible {
+.insight-button:focus-visible, .distribution-filter input:focus-visible, .deal-controls input:focus-visible, .deal-date select:focus-visible {
   outline: 2px solid #236697;
   outline-offset: 2px;
 }
 .deal-controls {
   display: grid;
-  grid-template-columns: minmax(200px, 370px) 1fr;
+  grid-template-columns: minmax(175px, 220px) minmax(200px, 370px) minmax(0, 1fr);
   align-items: center;
   gap: 24px;
+}
+.deal-date label { display: block; margin-bottom: 6px; font-weight: 800; }
+.deal-date select {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid #bccedc;
+  background: #fff;
+  color: #172b3d;
+  border-radius: 6px;
+  font: inherit;
 }
 .deal-threshold label { display: flex; justify-content: space-between; align-items: center; font-weight: 800; }
 .deal-threshold output { color: #175b78; font-size: 1.2rem; }
