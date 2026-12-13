@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { parseDealPeriod, queryStoredDeals } = require("./deals.cjs");
+const { parseDealPeriod, parseFilteredDealQuery, queryStoredDeals, queryFilteredDeals } = require("./deals.cjs");
 
 test("historical lookup uses saved comparisons, including a discount below one percent", async () => {
   const date = "2026-12-10";
@@ -68,4 +68,71 @@ test("recent periods include today and stored comparisons are newest first, then
   assert.equal(report.scored, 3);
   assert.deepEqual(report.items.map(({ id, firstCollectedDate }) =>
     [id, firstCollectedDate]), [["2", today], ["3", today], ["1", "2025-12-28"]]);
+});
+
+test("the API requires a single complete date mode and an explicit minimum discount", () => {
+  const today = "2026-01-03";
+  const filters = parseFilteredDealQuery({ days: "12", minDiscountPercent: "0" }, today);
+  assert.deepEqual(filters, {
+    startDate: "2025-12-23", endDate: today, days: 12, minDiscountPercent: 0,
+    modelName: null, minAskingPriceKrw: null, maxAskingPriceKrw: null, limit: 100, offset: 0
+  });
+  const absolute = parseFilteredDealQuery({
+    startDate: "2025-12-31", endDate: today, minDiscountPercent: "50.01", maxAskingPriceKrw: "25000000"
+  }, today);
+  assert.equal(absolute.days, 4);
+  assert.equal(absolute.minDiscountPercent, 50.01);
+  assert.equal(absolute.maxAskingPriceKrw, 25_000_000);
+  assert.equal(absolute.minAskingPriceKrw, null);
+  for (const query of [
+    { days: "3" },
+    { minDiscountPercent: "5" },
+    { days: "1.5", minDiscountPercent: "5" },
+    { days: "100000000000", minDiscountPercent: "5" },
+    { days: "5", startDate: today, endDate: today, minDiscountPercent: "5" },
+    { startDate: today, minDiscountPercent: "5" },
+    { startDate: "2025-12-31", endDate: "2026-01-04", minDiscountPercent: "5" },
+    { startDate: today, endDate: "2026-01-02", minDiscountPercent: "5" },
+    { startDate: "2025-02-29", endDate: today, minDiscountPercent: "5" },
+    { days: "1", minDiscountPercent: "" },
+    { days: "1", minDiscountPercent: ["0", "5"] },
+    { days: "1", minDiscountPercent: "5.001" },
+    { days: "1", minDiscountPercent: "101" },
+    { days: "1", minDiscountPercent: "5", modelName: "" },
+    { days: "1", minDiscountPercent: "5", minAskingPriceKrw: "4", maxAskingPriceKrw: "3" },
+    { days: "1", minDiscountPercent: "5", minAskingPriceKrw: "1e7" },
+    { days: "1", minDiscountPercent: "5", limit: "501" },
+    { days: "1", minDiscountPercent: "5", offset: "-1" },
+    { days: "1", minDiscountPercent: "5", category: "dozer" }
+  ]) {
+    assert.ok(parseFilteredDealQuery(query, today).error, JSON.stringify(query));
+  }
+});
+
+test("SQL applies model, inclusive asking-price and precise discount filters before paging", async () => {
+  const today = "2026-01-03";
+  const filters = parseFilteredDealQuery({
+    days: "2", minDiscountPercent: "1.13", modelName: " ew140 ",
+    minAskingPriceKrw: "100000000", maxAskingPriceKrw: "150000000", limit: "1", offset: "2"
+  }, today);
+  const rows = [11, 10].map(id => ({
+    id, deal_first_date: today, price_krw: 100_000_000, deal_estimate_krw: 110_000_000,
+    deal_discount_bp: 909, deal_details: { modelName: "EW140" }
+  }));
+  const db = { execute: async (sql, params) => {
+    assert.match(sql, /WHERE newest\.row_number_for_pid = 1\s+AND l\.deal_discount_bp >= \?/);
+    assert.match(sql, /l\.deal_estimate_krw > l\.price_krw/);
+    assert.match(sql, /'\$\.modelName'\)\)\) = LOWER\(\?\)/);
+    assert.match(sql, /l\.price_krw >= \? AND l\.price_krw <= \?/);
+    assert.match(sql, /ORDER BY l\.deal_first_date DESC, l\.deal_discount_bp DESC, l\.id DESC\s+LIMIT 2 OFFSET 2/);
+    assert.deepEqual(params, ["2026-01-02", today, 113, "ew140", 100_000_000, 150_000_000]);
+    return [rows];
+  }};
+  const report = await queryFilteredDeals(db, filters);
+  assert.equal(report.count, 1);
+  assert.equal(report.nextOffset, 3);
+  assert.equal(report.items[0].id, "11");
+  assert.equal(report.items[0].modelName, "EW140");
+  const last = await queryFilteredDeals({ execute: async () => [[rows[1]]] }, filters);
+  assert.equal(last.nextOffset, null);
 });

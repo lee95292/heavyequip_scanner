@@ -98,6 +98,38 @@ python3 -m prediction.service  # 저장소 루트에서 단독 점검할 때
 
 브라우저에서 한 번 로그인하면 localStorage에 비밀번호와 만료시각을 저장해 1일 동안 자동 로그인합니다.
 
+## 알짜매물 조회 API
+
+`GET /api/v1/deals`는 국내 굴삭기·불도저의 저장된 호가와 예측가를 조회합니다.
+요청 헤더 `X-Dashboard-Password`에 기존 대시보드 비밀번호를 사용합니다.
+
+| 쿼리 파라미터 | 설명 |
+| --- | --- |
+| `startDate`, `endDate` | 최초 수집일 범위. `YYYY-MM-DD` 형식이며 양 끝 날짜를 포함합니다. |
+| `days` | 날짜 범위 대신 입력할 수 있는 양의 정수. 한국시간 기준 오늘을 포함해 최근 N일을 조회합니다. |
+| `minDiscountPercent` | 필수. 예측가 대비 최소 할인율(%). 0~100이며 소수점 둘째 자리까지 입력할 수 있습니다. |
+| `modelName` | 선택. 시스템에 저장된 정규 모델명과 대소문자를 무시해 정확히 일치합니다. |
+| `minAskingPriceKrw`, `maxAskingPriceKrw` | 선택. 원 단위의 정수 호가이며 양 끝값을 포함합니다. 한쪽만 지정할 수 있습니다. |
+| `limit`, `offset` | 선택. 페이지 크기와 시작 위치입니다. 기본값은 각각 100, 0이고 페이지 크기는 최대 500입니다. |
+
+`days` 또는 `startDate`와 `endDate` 중 한 방식으로 기간을 입력합니다.
+할인율 0%에서도 호가가 예측가보다 낮은 매물만 반환합니다.
+
+```bash
+curl --get 'https://scan.mglee.dev/api/v1/deals' \
+  --header "X-Dashboard-Password: ${SCANNER_DASHBOARD_PASSWORD}" \
+  --data-urlencode 'days=30' \
+  --data-urlencode 'minDiscountPercent=5' \
+  --data-urlencode 'modelName=EW140' \
+  --data-urlencode 'maxAskingPriceKrw=100000000'
+```
+
+고정 기간으로 조회할 때는 `days` 대신 `startDate=2026-12-01`과 `endDate=2026-12-12`를 보냅니다.
+응답의 `items`는 최초 수집일, 저장된 할인율, 매물 ID 순으로 각각 내림차순 정렬됩니다.
+각 항목에는 `firstCollectedDate`, `modelName`, `askingPriceKrw`, `predictedPriceKrw`, `savingsPercent`, 원문 링크 `link` 등이 포함됩니다.
+`count`는 현재 페이지 건수입니다. `nextOffset`이 숫자이면 동일한 조건으로 다음 요청의 `offset`에 그 값을 사용하고, `null`이면 마지막 페이지입니다.
+잘못된 조회 조건은 HTTP 400, 인증 실패는 HTTP 401을 반환합니다.
+
 ## 국제 사이트 분석
 
 `국제 사이트 분석` 탭은 Machinery Trader, Machineryline, IronPlanet, Ritchie Bros.,
