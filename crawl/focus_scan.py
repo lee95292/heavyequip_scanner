@@ -24,6 +24,7 @@ import requests
 from crawl.common import CrawlConfig, load_mysql_config, mysql_connect, now_kst, parse_site_date, parse_price_krw
 from crawl.site.green_heavy import GreenHeavyCrawler, Category
 from crawl import focus_mail
+from crawl.proxy_settings import required_proxy
 
 MAX_PAGES = 3
 MAX_REQUESTS = 40
@@ -493,8 +494,7 @@ def main():
     store = Store(mysql)
     store.ensure_schema()
     env = focus_mail.runtime_env()
-    # Reuse only the existing account, never a direct fallback on proxy failure.
-    proxy = env.get('GREEN_PROXY_URL') or env.get('HTTPS_PROXY') or env.get('HTTP_PROXY')
+    proxy = required_proxy(env, 'GREEN_PROXY_URL')
     config = CrawlConfig(mysql=mysql, proxy=proxy, write_db=False, sleep_seconds=2)
     mail = focus_mail.mail_config(env)
     with mysql_connect(mysql, mysql.database) as guard:

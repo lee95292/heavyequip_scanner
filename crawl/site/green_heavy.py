@@ -70,6 +70,7 @@ class GreenHeavyCrawler:
 
     def build_session(self) -> requests.Session:
         session = requests.Session()
+        session.trust_env = False
         session.headers.update(REQUEST_HEADERS)
         if self.config.proxy:
             session.proxies.update({"http": self.config.proxy, "https": self.config.proxy})

@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -12,6 +11,7 @@ from typing import Any
 if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from crawl.proxy_settings import international_proxy
 from crawl.common import DEFAULT_CONFIG_PATH, KST, ensure_database, mysql_connect, load_mysql_config, now_kst, parse_site_date, upsert_records
 from crawl.international.catalog import source_by_slug
 from crawl.international.catalog import load_source_catalog
@@ -322,15 +322,7 @@ def run(
     if extend_by and (mode != "backfill" or not expansion_key):
         raise ValueError("--extend-by requires --mode backfill and a stable --expansion-key")
     policy = load_policy(config_path)
-    try:
-        raw_config = json.loads(config_path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
-        raw_config = {}
-    international = raw_config.get("international") if isinstance(raw_config, dict) else {}
-    proxy_url = (
-        international.get("http_proxy") if isinstance(international, dict) else None
-    ) or os.environ.get("INTERNATIONAL_HTTP_PROXY", "")
-    configure_proxy(str(proxy_url))
+    configure_proxy(international_proxy())
     recover_stale_requests(config)
     now = now_kst()
     stream_key = stream_key_override or (

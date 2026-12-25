@@ -16,13 +16,14 @@ from crawl.common import KST, clean_text
 USER_AGENT = "Mozilla/5.0 (compatible; HeavyEquipScanner/1.0; +https://scan.mglee.dev)"
 _HTTP_PROXY = ""
 _SESSION = requests.Session()
+_SESSION.trust_env = False
 
 
 def configure_proxy(proxy_url: str) -> None:
     global _HTTP_PROXY
     value = str(proxy_url or "").strip()
     if not value.startswith(("http://", "https://")):
-        raise ValueError("international.http_proxy must be an http(s) URL")
+        raise ValueError("INTERNATIONAL_HTTP_PROXY must be an http(s) URL")
     _HTTP_PROXY = value
     _SESSION.proxies.update({"http": value, "https": value})
 
