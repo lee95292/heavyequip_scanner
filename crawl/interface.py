@@ -15,11 +15,6 @@ if __package__ is None or __package__ == "":
 from crawl.common import CrawlConfig, DEFAULT_CONFIG_PATH, DEFAULT_OUTPUT_DIR, load_mysql_config, normalize_mode
 
 
-# 프록시를 코드에서 고정하려면 여기에 값을 넣으세요.
-# 예: HARDCODED_PROXY = "http://user:password@127.0.0.1:8080"
-HARDCODED_PROXY = ""#"http://qsllgyur-1:jcg3t0l7bk4z@p.webshare.io:80"
-
-
 SITE_REGISTRY = {
     "green_heavy": {
         "module": "crawl.site.green_heavy",
@@ -67,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sleep", type=float, default=0.3, help="요청 간 기본 sleep 초. 기본값 0.3")
     parser.add_argument("--origin", action="append", help="크롤링 대상 origin. 예: 4396200.com")
     parser.add_argument("--site", action="append", choices=sorted(SITE_REGISTRY), help="크롤링 대상 사이트 slug")
-    parser.add_argument("--proxy", help="프록시 URL. 지정하지 않으면 interface.py의 HARDCODED_PROXY 사용")
+    parser.add_argument("--proxy", help="프록시 URL. 기본값은 HEAVYEQUIP_PROXY_URL 환경변수")
     parser.add_argument("--max-pages", type=int, help="테스트용 카테고리당 최대 페이지 수")
     parser.add_argument("--max-categories", type=int, help="테스트용 최대 카테고리 수")
     parser.add_argument("--max-items", type=int, help="테스트용 최대 저장 매물 수")
@@ -84,7 +79,7 @@ def run(args: argparse.Namespace) -> dict:
         mode=mode,
         sleep_seconds=args.sleep,
         origins=tuple(args.origin or ()),
-        proxy=args.proxy or HARDCODED_PROXY or None,
+        proxy=args.proxy or os.environ.get("HEAVYEQUIP_PROXY_URL") or None,
         output_dir=args.output_dir,
         mysql=load_mysql_config(args.config),
         max_pages=args.max_pages,
