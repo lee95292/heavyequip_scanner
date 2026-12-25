@@ -9,3 +9,9 @@ crawl/__pycache__/*
 .env.*
 !.env.example
 /crawl/*.env
+
+# Private database and API credentials
+/crawl/config.json
+.env
+.env.*
+!.env.example
