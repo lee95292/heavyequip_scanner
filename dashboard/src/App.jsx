@@ -34,7 +34,7 @@ const ADDITIONAL_TABS = [
 ];
 
 const AUTH_STORAGE_KEY = "heavyequip_dashboard_auth";
-const AUTH_TTL_MS = 24 * 60 * 60 * 1000;
+const authFetchOptions = { credentials: "same-origin", headers: { "x-dashboard-request": "1" } };
 const LISTING_PAGE_SIZE = 50;
 
 function ownerPhoneFromLocation() {
@@ -44,42 +44,6 @@ function ownerPhoneFromLocation() {
   return new URLSearchParams(window.location.search).get("owner_phone") || "";
 }
 
-function readStoredAuth() {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(AUTH_STORAGE_KEY) || "null");
-    if (!parsed?.password || !parsed?.expiresAt || Number(parsed.expiresAt) <= Date.now()) {
-      window.localStorage.removeItem(AUTH_STORAGE_KEY);
-      return null;
-    }
-    return parsed;
-  } catch {
-    window.localStorage.removeItem(AUTH_STORAGE_KEY);
-    return null;
-  }
-}
-
-function writeStoredAuth(password) {
-  if (typeof window === "undefined") {
-    return;
-  }
-  window.localStorage.setItem(
-    AUTH_STORAGE_KEY,
-    JSON.stringify({
-      password,
-      expiresAt: Date.now() + AUTH_TTL_MS
-    })
-  );
-}
-
-function clearStoredAuth() {
-  if (typeof window === "undefined") {
-    return;
-  }
-  window.localStorage.removeItem(AUTH_STORAGE_KEY);
-}
 
 function formatPrice(item) {
   if (item.priceValue) {
@@ -296,7 +260,6 @@ function App() {
     ? "owners"
     : ADDITIONAL_TABS.find(({ id }) => id === activeTab)?.id;
   const [authStatus, setAuthStatus] = useState("checking");
-  const [authPassword, setAuthPassword] = useState("");
   const [authInput, setAuthInput] = useState("");
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
@@ -364,30 +327,14 @@ function App() {
   };
 
   useEffect(() => {
-    const stored = readStoredAuth();
-    if (!stored) {
-      setAuthStatus("anonymous");
-      return;
-    }
-    verifyPassword(stored.password)
-      .then(() => {
-        setAuthPassword(stored.password);
-        setAuthStatus("authenticated");
-      })
-      .catch(() => {
-        clearStoredAuth();
-        setAuthPassword("");
-        setAuthStatus("anonymous");
-      });
+    // Discard legacy credentials without reading them back into the page.
+    try { window.localStorage.removeItem(AUTH_STORAGE_KEY); } catch { /* storage may be disabled */ }
+    let active = true;
+    fetch("/api/auth/session", authFetchOptions)
+      .then(response => { if (active) setAuthStatus(response.ok ? "authenticated" : "anonymous"); })
+      .catch(() => { if (active) setAuthStatus("anonymous"); });
+    return () => { active = false; };
   }, []);
-
-  const authFetchOptions = useMemo(() => {
-    return {
-      headers: {
-        "x-dashboard-password": authPassword
-      }
-    };
-  }, [authPassword]);
 
   const listingQueryBase = useMemo(() => {
     const params = new URLSearchParams();
@@ -418,22 +365,20 @@ function App() {
     setAuthError("");
     verifyPassword(password)
       .then(() => {
-        writeStoredAuth(password);
-        setAuthPassword(password);
         setAuthInput("");
         setAuthStatus("authenticated");
         setAuthLoading(false);
       })
       .catch((loginError) => {
-        clearStoredAuth();
         setAuthError(loginError.message);
         setAuthLoading(false);
       });
   };
 
   const handleLogout = () => {
-    clearStoredAuth();
-    setAuthPassword("");
+    void fetch("/api/auth/logout", { ...authFetchOptions, method: "POST" }).catch(() => {
+      setAuthError("서버 로그아웃을 확인하지 못했습니다. 다시 시도해주세요.");
+    });
     setAuthStatus("anonymous");
   };
 

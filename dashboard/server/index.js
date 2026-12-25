@@ -5,7 +5,7 @@ const http = require("http");
 const https = require("https");
 const { spawn } = require("child_process");
 const express = require("express");
-const cors = require("cors");
+const { registerAccess, names: authNames } = require("./access.cjs");
 const mysql = require("mysql2/promise");
 const { analyzePriceMarkets } = require("./price-statistics.cjs");
 const { analyzeMarket } = require("./market-analytics.cjs");
@@ -15,7 +15,6 @@ const port = Number(process.env.PORT || 5050);
 const repoRoot = path.resolve(__dirname, "..", "..");
 const configPath = process.env.CRAWL_CONFIG_PATH || path.join(repoRoot, "crawl", "config.json");
 const internationalCatalogPath = path.join(repoRoot, "docs", "international_sources.json");
-const defaultDashboardPassword = "heavyequip";
 const listingLinkCheckConcurrency = 6;
 const listingLinkCheckTimeoutMs = 8000;
 const listingLinkCheckSnippetBytes = 128 * 1024;
@@ -47,7 +46,6 @@ const deletedPagePatterns = [
   /\bgone\b/i
 ];
 
-app.use(cors());
 app.use(express.json());
 
 let pool;
@@ -81,38 +79,6 @@ function readMysqlConfig() {
 
 function readInternationalCatalog() {
   return JSON.parse(fs.readFileSync(internationalCatalogPath, "utf8"));
-}
-
-function readDashboardPassword() {
-  const raw = readRawConfig();
-  return String(
-    process.env.DASHBOARD_PASSWORD ||
-      raw.dashboard?.password ||
-      raw.dashboard_password ||
-      defaultDashboardPassword
-  );
-}
-
-function safePasswordEqual(input, expected) {
-  const inputBuffer = Buffer.from(String(input || ""));
-  const expectedBuffer = Buffer.from(String(expected || ""));
-  if (!inputBuffer.length || inputBuffer.length !== expectedBuffer.length) {
-    return false;
-  }
-  return crypto.timingSafeEqual(inputBuffer, expectedBuffer);
-}
-
-function isDashboardPasswordValid(password) {
-  return safePasswordEqual(password, readDashboardPassword());
-}
-
-function requireDashboardAuth(req, res, next) {
-  const password = req.get("x-dashboard-password") || "";
-  if (!isDashboardPasswordValid(password)) {
-    res.status(401).json({ error: "인증이 필요합니다." });
-    return;
-  }
-  next();
 }
 
 function requestPredictionApi(endpoint, options = {}) {
@@ -1361,7 +1327,7 @@ function spawnCrawler(siteSlug, taskIds, ownerId) {
   const child = spawn(pythonBin, args, {
     cwd: repoRoot,
     env: {
-      ...process.env,
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !authNames.includes(key))),
       CRAWL_TASK_IDS: taskIds.join(","),
       PYTHONUNBUFFERED: "1"
     },
@@ -1619,16 +1585,7 @@ async function queryCrawlTasks(filters) {
   };
 }
 
-app.post("/api/auth/verify", (req, res) => {
-  const password = req.body?.password || "";
-  if (!isDashboardPasswordValid(password)) {
-    res.status(401).json({ ok: false, error: "비밀번호가 올바르지 않습니다." });
-    return;
-  }
-  res.json({ ok: true, expiresInSeconds: 24 * 60 * 60 });
-});
-
-app.use("/api", requireDashboardAuth);
+registerAccess(app);
 require("./specifications.cjs").registerSpecifications(app);
 require("./construction-businesses.cjs").registerConstructionBusinesses(app, getPool);
 require("./focus-scan.cjs").registerFocusScan(app, getPool);
@@ -1748,7 +1705,7 @@ app.get("/api/crawl-tasks", async (req, res) => {
   }
 });
 
-app.get("/api/international-sources", requireDashboardAuth, async (_req, res) => {
+app.get("/api/international-sources", async (_req, res) => {
   try {
     res.json(await queryInternationalSources());
   } catch (error) {

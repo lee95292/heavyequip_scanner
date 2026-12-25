@@ -8,11 +8,7 @@
     "charset": "utf8mb4",
     "connect_timeout": 10
   },
-  "dashboard": {
-    "password": "heavyequip"
-  },
   "international": {
-    "http_proxy": "http://user:password@proxy-host:port",
     "minimum_price_krw": 10000000,
     "exchange_rate_date": "2026-09-01",
     "exchange_rates_krw": {

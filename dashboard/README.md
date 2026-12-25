@@ -85,23 +85,17 @@ python3 -m prediction.service  # 저장소 루트에서 단독 점검할 때
 
 ## 로그인
 
-대시보드는 `crawl/config.json`의 `dashboard.password` 또는 `DASHBOARD_PASSWORD` 환경변수로 비밀번호를 설정합니다.
-설정이 없으면 개발용 기본값 `heavyequip`을 사용합니다.
+대시보드는 서버 환경변수 또는 소유자 전용 `~/.config/heavyequip-dashboard/api.env`(0600)에서 아래 값을 읽는다. 파일에는 따옴표 없이 변수마다 한 줄로 설정하고, 환경변수가 있으면 이를 우선한다. 각 키는 독립적으로 생성하고 변경 후 대시보드를 재시작한다. DB 설정은 Git에서 제외된 `crawl/config.json`을 사용한다.
 
-```json
-{
-  "dashboard": {
-    "password": "원하는-비밀번호"
-  }
-}
-```
-
-브라우저에서 한 번 로그인하면 localStorage에 비밀번호와 만료시각을 저장해 1일 동안 자동 로그인합니다.
+- `DASHBOARD_PASSWORD`는 관리자 로그인 전용이다. 16자 이상의 임의 값을 사용한다. 설정되지 않으면 서버가 시작되지 않는다.
+- `SCANNER_API_SECRET`은 운영 POCZONE 연동, `SCANNER_DEV_API_SECRET`은 개발 연동 전용이다. 각각 32바이트의 별도 난수를 64자리 16진수로 설정한다. 값이 없는 연동은 차단한다.
+- POCZONE의 각 서버에는 해당 환경의 값 하나만 `SCANNER_API_SECRET`으로 설정한다. 서버 요청은 `X-Scanner-API-Secret` 헤더를 사용한다. 허용 범위는 `GET /api/prediction/models`, `POST /api/prediction/price`, `GET /api/construction-businesses`이다.
+- 브라우저는 로그인 후 HttpOnly 쿠키와 `X-Dashboard-Request` 헤더를 사용한다. 로그아웃, 24시간 경과 또는 대시보드 재시작 시 다시 로그인한다. 운영 쿠키에는 HTTPS가 필요하다.
 
 ## 알짜매물 조회 API
 
 `GET /api/v1/deals`는 국내 굴삭기·불도저의 저장된 호가와 예측가를 조회합니다.
-요청 헤더 `X-Dashboard-Password`에 기존 대시보드 비밀번호를 사용합니다.
+로그인한 대시보드에서 조회할 수 있습니다. POCZONE 연동 키에는 권한이 없습니다.
 
 | 쿼리 파라미터 | 설명 |
 | --- | --- |
@@ -115,14 +109,7 @@ python3 -m prediction.service  # 저장소 루트에서 단독 점검할 때
 `days` 또는 `startDate`와 `endDate` 중 한 방식으로 기간을 입력합니다.
 할인율 0%에서도 호가가 예측가보다 낮은 매물만 반환합니다.
 
-```bash
-curl --get 'https://scan.mglee.dev/api/v1/deals' \
-  --header "X-Dashboard-Password: ${SCANNER_DASHBOARD_PASSWORD}" \
-  --data-urlencode 'days=30' \
-  --data-urlencode 'minDiscountPercent=5' \
-  --data-urlencode 'modelName=EW140' \
-  --data-urlencode 'maxAskingPriceKrw=100000000'
-```
+로그인 후 대시보드에서 사용하는 예시 경로는 `/api/v1/deals?days=30&minDiscountPercent=5&modelName=EW140&maxAskingPriceKrw=100000000`입니다.
 
 고정 기간으로 조회할 때는 `days` 대신 `startDate=2026-12-01`과 `endDate=2026-12-12`를 보냅니다.
 응답의 `items`는 최초 수집일, 저장된 할인율, 매물 ID 순으로 각각 내림차순 정렬됩니다.
