@@ -67,12 +67,11 @@ def credential(env_file):
     return os.environ.get("SCANNER_AI_API_KEY", "")
 
 
-def run(output, env_file, model):
+def generate_prices(cases, env_file, model):
     os.umask(0o077)
     key = credential(env_file)
     if not key or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", key):
         raise ValueError("No compatible AI API credential")
-    cases = scenarios()
     payload = {
         "model": model, "reasoning_effort": "low", "stream": False,
         "messages": [{"role": "system", "content": SYSTEM},
@@ -91,7 +90,11 @@ def run(output, env_file, model):
         raise RuntimeError(f"AI API failed (curl status {response.returncode})")
     result = json.loads(response.stdout)
     content = result["choices"][0]["message"]["content"]
-    rows = validate_prices(content, cases)
+    return validate_prices(content, cases)
+
+
+def run(output, env_file, model):
+    rows = generate_prices(scenarios(), env_file, model)
     dump(output, {"data_class": "synthetic_test_only", "provider": "aiapi.mglee.dev", "model": model,
                   "requests": 1, "items": rows})
     print(json.dumps({"scenarios": len(rows), "requests": 1, "model": model}))
