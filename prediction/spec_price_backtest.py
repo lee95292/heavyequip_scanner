@@ -20,14 +20,14 @@ from prediction.train_unified import FEATURES as PRIMARY_FEATURES
 
 CORE = ["weight", *(f"power_{kind}" for kind in POWER_TYPES)]
 OPTIONAL = ["bucket", "depth", "blade"]
-BASE = ["category", "drive", "maker", "lgp", "age", "log_hours"]
+BASE = ["category", "drive", "maker", "lgp", "weight_basis", "age", "log_hours"]
 SPECS = {
     "initial_core": (CORE, 15, 20, 175),
     "regularized_core": (CORE, 9, 25, 145),
     "expanded": (CORE + OPTIONAL, 15, 20, 200),
     "expanded_small_leaves": (CORE + OPTIONAL, 7, 12, 140),
 }
-CATEGORICAL = {"model_identity", "category", "drive", "maker"}
+CATEGORICAL = {"model_identity", "category", "drive", "maker", "weight_basis"}
 VARIANT_NAMES = ("primary", "tonnage_median", "initial_assist", "tuned_assist", "hybrid")
 
 
@@ -144,7 +144,7 @@ class Comparables:
 
     def __init__(self, references):
         self.groups = {}
-        for group, rows in references.groupby(["category", "drive", "lgp"], sort=False):
+        for group, rows in references.groupby(["category", "drive", "lgp", "weight_basis"], sort=False):
             self.groups[group] = {
                 "dates": rows["date"].to_numpy(dtype="datetime64[D]"),
                 "features": rows[CORE + OPTIONAL].to_numpy(dtype=float),
@@ -158,7 +158,7 @@ class Comparables:
             }
 
     def score(self, row):
-        data = self.groups.get((row.category, row.drive, row.lgp))
+        data = self.groups.get((row.category, row.drive, row.lgp, row.weight_basis))
         if data is None or not row.spec_eligible:
             return math.nan, 0.0, math.nan
         q = np.asarray([getattr(row, key) for key in CORE + OPTIONAL], dtype=float)

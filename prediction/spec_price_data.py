@@ -27,6 +27,15 @@ FACETS = {
     "blade_width_mm": "blade",
 }
 POWER_TYPES = ("net", "gross", "rated", "unspecified")
+OFFICIAL_WEIGHT_RANGES = {
+    ("VOLVO", "EC480E"): (
+        45_500, 53_300, "https://www.volvoce.com/europe/products/excavators/ec480e/",
+    ),
+    ("VOLVO", "EC550E"): (
+        53_710, 58_000, "https://www.volvoce.com/south-korea/ko-kr/products/excavators/ec550e/",
+    ),
+}
+UNSAFE_SPEC = re.compile(r"uncertain|ocr|suspect|incorrect|pending|source_conflict|source_unit_conflict|reference_ambiguity|source_blank", re.I)
 
 
 def digest(path):
@@ -96,7 +105,82 @@ def spec_features(record):
     return values
 
 
-def read_catalog(root):
+def fact_range(fact, units):
+    unit = str(fact.get("unit") or "").strip().lower()
+    if unit not in units:
+        return None
+    raw = str(fact.get("value") or "").replace(",", "").strip()
+    values = re.split(r"\s*(?:–|—|(?<=\d)-(?=\d)|\bto\b)\s*", raw)
+    if len(values) not in (1, 2) or not all(re.fullmatch(r"\d+(?:\.\d+)?", v) for v in values):
+        return None
+    lower, upper = (float(values[0]) * units[unit], float(values[-1]) * units[unit])
+    return {"min": lower, "max": upper, "fact_id": fact["fact_id"]}
+
+
+def reviewed_facts(detail):
+    for fact in detail["facts"]:
+        if (fact.get("applicable_to_record_model") is not False
+                and not UNSAFE_SPEC.search(str(fact.get("verification") or ""))
+                and not obj(fact.get("original_fact")).get("conflict_ids")):
+            yield fact
+
+
+def supplemental_features(profile, detail):
+    """Recover controlled labels from the existing official catalog without editing it."""
+    facts = list(reviewed_facts(detail))
+    proof = {}
+    if profile["category"] == "excavator" and profile["drive"] == "unknown":
+        tracks = next((f for f in facts if re.match(r"^Track shoes?\b", f["attribute"], re.I)), None)
+        if tracks:
+            profile["drive"] = "crawler"
+            proof["drive"] = [tracks["fact_id"]]
+
+    if profile["maker"] == "VOLVO":
+        for kind in ("net", "gross"):
+            field = f"power_{kind}"
+            if profile[field] is not None:
+                continue
+            values = [fact_range(f, {"kw": 1}) for f in facts
+                      if re.match(rf"^{kind}(?:,| power)?\s+ISO\s+(?:9249|14396)\b", f["attribute"], re.I)]
+            values = [v for v in values if v]
+            if (power := compact_facet(values, 1.12)) is not None:
+                profile[field] = power
+                proof[field] = [v["fact_id"] for v in values]
+        if profile["weight"] is None:
+            values = [fact_range(f, {"kg": 1, "t": 1000}) for f in facts
+                      if re.fullmatch(r"Cover (?:operating[- ])?mass(?: range)?", f["attribute"], re.I)]
+            values = [v for v in values if v]
+            if (mass := compact_facet(values, 1.32)) is not None:
+                profile["weight"] = mass
+                proof["weight"] = [v["fact_id"] for v in values]
+
+    official_range = OFFICIAL_WEIGHT_RANGES.get((profile["maker"], profile["model"]))
+    if profile["weight"] is None and official_range:
+        low, high, source = official_range
+        profile["weight"] = (low + high) / 2
+        proof["weight"] = [source]
+
+    if profile["weight"] is None and profile["maker"] == "CATERPILLAR" and profile["category"] == "dozer":
+        values = []
+        for fact in facts:
+            if fact["attribute"] != "Approximate machine weight" or fact.get("applicable_to_record_model") is not True:
+                continue
+            configuration = str(fact.get("configuration") or "").split("원문 모델·일련번호·연도: ")[-1]
+            if not re.match(rf"^{re.escape(profile['model'])}(?:\s|$)", configuration, re.I):
+                continue
+            if re.search(r"\b(?:LGP|XL|XR|XW|SII|SIII|SERIES|II|III|IV)\b", configuration, re.I):
+                continue
+            value = fact_range(fact, {"kg": 1})
+            if value:
+                values.append(value)
+        if (weight := compact_facet(values, 1.18)) is not None:
+            profile["weight"] = weight
+            profile["weight_basis"] = "approx_machine"
+            proof["weight"] = [v["fact_id"] for v in values]
+    return proof
+
+
+def read_catalog(root, supplement=False):
     pointer = json.loads((root / "current.json").read_text())
     snapshot = pointer["snapshot_id"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", snapshot):
@@ -111,6 +195,7 @@ def read_catalog(root):
     if contents["snapshot_id"] != snapshot or manifest["snapshot_id"] != snapshot:
         raise ValueError("Specification snapshot mismatch")
     profiles = defaultdict(list)
+    entries = {entry["path"]: entry["sha256"] for entry in manifest["files"]}
     for record in contents["models"]:
         if record["record_kind"] != "individual_model" or record["is_assembly"] or record["category"] not in CATEGORIES:
             continue
@@ -119,11 +204,20 @@ def read_catalog(root):
         if not token:
             continue
         category = CATEGORIES[record["category"]]
-        profiles[(maker, token)].append({
+        profile = {
             "id": record["id"], "maker": maker, "model": token, "category": category,
             "drive": drive_type(category, token, record["original_category"]),
-            "lgp": "LGP" in token, **spec_features(record),
-        })
+            "lgp": "LGP" in token, "weight_basis": "operating", **spec_features(record),
+        }
+        if supplement and (maker in ("VOLVO", "CATERPILLAR") or profile["drive"] == "unknown"):
+            detail_relative = f"models/{record['id']}.json.gz"
+            detail_path = root / snapshot / detail_relative
+            if digest(detail_path) != entries[detail_relative]:
+                raise ValueError("Specification record integrity mismatch")
+            with gzip.open(detail_path, "rt", encoding="utf-8") as handle:
+                detail = json.load(handle)
+            profile["supplemental_evidence"] = supplemental_features(profile, detail)
+        profiles[(maker, token)].append(profile)
     return snapshot, profiles
 
 
@@ -217,14 +311,15 @@ def private_key(value):
     return sha256(str(value).encode()).hexdigest()
 
 
-def audit(snapshot_file, catalog_root, output, reviews=None):
+def audit(snapshot_file, catalog_root, output, reviews=None, supplement=False):
     os.umask(0o077)
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
-    version, profiles = read_catalog(catalog_root)
+    version, profiles = read_catalog(catalog_root, supplement)
     approvals = cached_decisions(reviews) if reviews else {}
     counts = defaultdict(Counter)
     listing_models = defaultdict(set)
     usable_models = defaultdict(set)
+    eligible_assets = defaultdict(set)
     missing = Counter()
     spot = defaultdict(dict)
     source_names = Counter()
@@ -290,11 +385,15 @@ def audit(snapshot_file, catalog_root, output, reviews=None):
             if priced_spec:
                 totals["modelable_spec_price_year"] += 1
                 usable_models[category].add(identity)
+                eligible_assets[category].add(asset)
+                if profile.get("supplemental_evidence"):
+                    totals["supplemental_evidence_rows"] += 1
             item = {
                 "source_id": row["id"], "entity": asset, "seller_key": private_key(seller) if seller else None,
                 "date": observed.date().isoformat(), "model_identity": identity,
                 "maker": make, "model": model, "series": series_key(make, model, category),
                 "category": category, "drive": drive, "lgp": int("LGP" in model),
+                "weight_basis": profile["weight_basis"] if profile else None,
                 "specification_id": profile["id"] if profile else None, "spec_eligible": priced_spec,
                 "manufactured_year": year, "age": max(0, observed.year - year), "operating_hours": hours,
                 "price_krw": ask, **features,
@@ -302,9 +401,15 @@ def audit(snapshot_file, catalog_root, output, reviews=None):
             stream.write(json.dumps(item, ensure_ascii=False) + "\n")
     report = {
         "catalog_snapshot": version, "source_sha256": digest(snapshot_file),
+        "supplemented": supplement,
         "category_counts": {k: dict(v) for k, v in counts.items()},
         "distinct_exact_models": {k: len(v) for k, v in listing_models.items()},
         "distinct_eligible_models": {k: len(v) for k, v in usable_models.items()},
+        "distinct_eligible_assets": {k: len(v) for k, v in eligible_assets.items()},
+        "supplemental_sources": [
+            {"id": item["id"], "model": item["model"], "manufacturer": item["maker"], "facts": item["supplemental_evidence"]}
+            for candidates in profiles.values() for item in candidates if item.get("supplemental_evidence")
+        ],
         "domestic_categories": source_names.most_common(),
         "top_unmatched": [{"category": cat, "status": status, "model": model, "rows": value}
                           for (cat, status, model), value in missing.most_common(45)],
@@ -312,7 +417,7 @@ def audit(snapshot_file, catalog_root, output, reviews=None):
                              for k, v in spot.items()},
     }
     dump(output / "matching-audit.json", report)
-    print(json.dumps({k: report[k] for k in ("catalog_snapshot", "category_counts", "distinct_exact_models", "distinct_eligible_models")}, ensure_ascii=False), flush=True)
+    print(json.dumps({k: report[k] for k in ("catalog_snapshot", "category_counts", "distinct_exact_models", "distinct_eligible_models", "distinct_eligible_assets")}, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
@@ -321,5 +426,6 @@ if __name__ == "__main__":
     parser.add_argument("catalog", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cached-reviews", type=Path)
+    parser.add_argument("--supplement-approved-facts", action="store_true")
     args = parser.parse_args()
-    audit(args.snapshot, args.catalog, args.output, args.cached_reviews)
+    audit(args.snapshot, args.catalog, args.output, args.cached_reviews, args.supplement_approved_facts)
