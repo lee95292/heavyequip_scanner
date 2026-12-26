@@ -3,17 +3,79 @@
 import argparse
 from collections import Counter
 import json
+import math
 import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from prediction.spec_price_backtest import after_cutoff, clean_fit, group_masks, price_metrics, read_observations
+from prediction.spec_price_backtest import after_cutoff, boundary, clean_fit, group_masks, price_metrics, read_observations
 from prediction.spec_price_data import digest, dump
 from prediction.spec_price_transfer import PROFILES, TransferEstimator, enrich
 
-ESTIMATES = ["primary_refit", "previous_assist", "previous_hybrid", "peer_unadjusted", "peer_transfer", "new_hybrid"]
+ESTIMATES = ["primary_refit", "previous_assist", "previous_hybrid", "peer_unadjusted", "peer_transfer", "new_hybrid", "coverage_hybrid", "peer_full_age"]
+
+
+def calibrated_predictions(rows, strength, *, retain_previous=False):
+    # Calibrate the age correction on earlier data using only pairs with an anchor.
+    result = rows.copy()
+    unadjusted = result["peer_unadjusted"]
+    full = result["peer_transfer"]
+    result["peer_full_age"] = full
+    result["peer_transfer"] = np.exp(np.log(unadjusted) + strength * np.log(full / unadjusted))
+    active = result["peer_transfer"].notna() & result["primary_share"].lt(1.)
+    transfer_only = active & result["primary_share"].eq(0.)
+    shared = active & ~transfer_only
+    result["new_hybrid"] = result["primary_refit"]
+    result.loc[transfer_only, "new_hybrid"] = result.loc[transfer_only, "peer_transfer"]
+    share = result.loc[shared, "primary_share"]
+    result.loc[shared, "new_hybrid"] = np.exp(
+        share * np.log(result.loc[shared, "primary_refit"])
+        + (1. - share) * np.log(result.loc[shared, "peer_transfer"])
+    )
+    if retain_previous:
+        # Extend the existing auxiliary policy only where it had no comparable evidence.
+        result["coverage_hybrid"] = result["previous_hybrid"].where(result["previous_assist"].notna(), result["new_hybrid"])
+    return result
+
+
+def validation_strength(development, manifest, folds):
+    edges = sorted({boundary(development, fraction) for fraction in (.50, .65, .80)})
+    end = development["date"].max() + pd.Timedelta(days=1)
+    chronological, family_held = [], []
+    for cutoff, stop in zip(edges, [*edges[1:], end], strict=True):
+        earlier = development[development["date"] < cutoff]
+        future = after_cutoff(development[development["date"] < stop], cutoff, earlier)
+        if future.empty:
+            continue
+        fit = clean_fit(earlier)
+        chronological.append(TransferEstimator(fit, manifest).predict(future))
+    cutoff = edges[-1]
+    earlier = development[development["date"] < cutoff]
+    future = after_cutoff(development, cutoff, earlier)
+    for series in group_masks(future, folds):
+        fit = clean_fit(earlier[~earlier["series"].isin(series)])
+        target = future[future["series"].isin(series)]
+        assert set(fit["series"]).isdisjoint(target["series"])
+        family_held.append(TransferEstimator(fit, manifest).predict(target))
+    details = {}
+    for label, partitions in (("natural", chronological), ("held_series", family_held)):
+        rows = pd.concat(partitions, ignore_index=True)
+        comparable = rows["peer_transfer"].notna() & (
+            (rows["peer_transfer"] / rows["peer_unadjusted"] - 1.).abs().gt(.01)
+        )
+        used = rows.loc[comparable]
+        strengths = (0., .25, .50, .75, 1.)
+        scores = {}
+        for strength in strengths:
+            results = calibrated_predictions(used, strength)
+            # Take the mean of model-specific errors so popular models cannot set the attenuation alone.
+            values = metrics(results, "peer_transfer")
+            scores[strength] = values
+        picked = min(strengths, key=lambda strength: scores[strength].get("macro_mae_krw", math.inf)) if len(used) >= 20 else .5
+        details[label] = {"strength": picked, "rows": len(used), "total": len(rows), "scores": {str(k): v for k,v in scores.items()}}
+    return details
 
 
 def metrics(rows, column):
@@ -31,6 +93,7 @@ def comparisons(rows):
     report = {key: metrics(rows, key) for key in ESTIMATES}
     for left, right in (("primary_refit", "new_hybrid"), ("previous_hybrid", "new_hybrid"),
                         ("primary_refit", "peer_transfer"), ("previous_assist", "peer_transfer"),
+                        ("previous_hybrid", "coverage_hybrid"),
                         ("peer_unadjusted", "peer_transfer")):
         common = rows.loc[rows[left].notna() & rows[right].notna()]
         report[f"paired_{left}_{right}"] = {name: metrics(common, name) for name in (left, right)}
@@ -44,7 +107,7 @@ def comparisons(rows):
     return report
 
 
-def evaluate(fit, test, manifest, previous, *, hold_series=False):
+def evaluate(fit, test, manifest, previous, *, strength=1., hold_series=False):
     assert set(fit["entity"]).isdisjoint(test["entity"])
     assert fit["date"].max() < test["date"].min()
     if hold_series:
@@ -65,7 +128,7 @@ def evaluate(fit, test, manifest, previous, *, hold_series=False):
     protected = joined["primary_share"].eq(1.)
     assert np.allclose(joined.loc[protected, "new_hybrid"], joined.loc[protected, "primary_refit"])
     joined["age_adjustment_used"] = joined["peers"].map(lambda peers: any(abs(peer["factor"] - 1.) > 1e-6 for peer in peers))
-    return joined, estimator
+    return calibrated_predictions(joined, strength, retain_previous=True), estimator
 
 
 def cohort_report(rows, sparse=False):
@@ -111,12 +174,15 @@ def run(source, primary_manifest, baseline, output):
     assert len(test) == len(old["natural"]) and set(test["source_id"]) == set(old["natural"]["source_id"])
 
     print(json.dumps({"profiles_used": len(additions), "fit": match_counts(fit), "holdout_rows": len(test)}), flush=True)
-    natural, estimator = evaluate(fit, test, manifest, old["natural"])
+    calibration = validation_strength(fit_all, manifest, baseline_manifest["cv"]["requested_folds"])
+    print(json.dumps({"age_calibration": {kind: result["strength"] for kind, result in calibration.items()}}), flush=True)
+    natural, estimator = evaluate(fit, test, manifest, old["natural"], strength=calibration["natural"]["strength"])
     write_rows(natural, output / "natural-rows.csv.gz")
     held = []
     for series in group_masks(test, baseline_manifest["cv"]["requested_folds"]):
         held_fit = clean_fit(fit_all[~fit_all["series"].isin(series)])
-        results, _ = evaluate(held_fit, test[test["series"].isin(series)], manifest, old["held-series"], hold_series=True)
+        results, _ = evaluate(held_fit, test[test["series"].isin(series)], manifest, old["held-series"],
+                              strength=calibration["held_series"]["strength"], hold_series=True)
         held.append(results)
         print(json.dumps({"held_fold": len(held), "rows": len(results), "predicted": int(results["peer_transfer"].notna().sum())}), flush=True)
     held = pd.concat(held, ignore_index=True)
@@ -131,6 +197,7 @@ def run(source, primary_manifest, baseline, output):
                      "observations_before": match_counts(original), "observations_after": match_counts(data),
                      "assets_before": match_counts(original.drop_duplicates("entity", keep="last")),
                      "assets_after": match_counts(data.drop_duplicates("entity", keep="last")), "sources": additions},
+        "age_calibration": calibration,
         "curves": {f"{category}/{drive}": curve.summary() for (category, drive), curve in estimator.curves.items()},
         "training_reference_models": dict(Counter(reference.category for reference, _ in estimator.evidence.values())),
         "natural": cohort_report(natural, sparse=True), "held_series": cohort_report(held),
