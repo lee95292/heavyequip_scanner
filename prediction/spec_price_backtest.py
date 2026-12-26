@@ -29,6 +29,7 @@ SPECS = {
 }
 CATEGORICAL = {"model_identity", "category", "drive", "maker", "weight_basis"}
 VARIANT_NAMES = ("primary", "tonnage_median", "initial_assist", "tuned_assist", "hybrid")
+RESIDUAL_MULTIPLIERS = (0.0, .25, .5, 1.0)
 
 
 def read_observations(path):
@@ -207,12 +208,10 @@ class Comparables:
         return residual, effective, median
 
 
-def evaluate_grid(development, folds):
+def validation_folds(development, folds):
     cut = boundary(development, .63)
     history = development[development["date"] < cut]
     later = after_cutoff(development, cut, history)
-    buckets = {name: [] for name in SPECS}
-    note = []
     for held in group_masks(development, folds):
         train = clean_fit(history[~history["series"].isin(held)])
         test = later[later["series"].isin(held) & later["spec_eligible"]]
@@ -220,6 +219,14 @@ def evaluate_grid(development, folds):
             continue
         assert not set(train["series"]) & set(test["series"])
         assert train["date"].max() < test["date"].min()
+        yield train, test
+
+
+def evaluate_grid(development, folds):
+    buckets = {name: [] for name in SPECS}
+    note = []
+    partitions = list(validation_folds(development, folds))
+    for train, test in partitions:
         note.append({"fit_rows": len(train), "validation_rows": len(test), "series": int(test["series"].nunique())})
         for name in SPECS:
             model = train_assist(train, name)
@@ -231,14 +238,32 @@ def evaluate_grid(development, folds):
     if not all(buckets.values()):
         raise ValueError("Not enough observed and catalog-matched examples for grouped tuning")
     results = {}
-    errors = {}
     for name, frames in buckets.items():
         result = pd.concat(frames)
         results[name] = price_metrics(result["actual"].to_numpy(), result["prediction"].to_numpy(), result["model"].to_numpy())
-        errors[name] = np.abs(np.log(result["actual"] / result["prediction"]))
     selected = min(SPECS, key=lambda name: results[name]["macro_mae_krw"])
-    radius = float(np.quantile(errors[selected], .90, method="higher"))
-    return selected, results, note, radius
+    strengths = {factor: [] for factor in RESIDUAL_MULTIPLIERS}
+    for train, test in partitions:
+        model = train_assist(train, selected)
+        refs = Comparables(forward_residuals(train, selected))
+        for row, base in zip(test.itertuples(index=False), model.predict(test), strict=True):
+            residual, count, _ = refs.score(row)
+            if not math.isfinite(residual):
+                continue
+            for multiplier in strengths:
+                value = adjust_price(base, residual, count, multiplier)
+                strengths[multiplier].append((row.model_identity, row.price_krw, value))
+    if not strengths[0.0]:
+        raise ValueError("Grouped validation has no usable comparable-market evidence")
+    adjustment_cv = {}
+    residual_errors = {}
+    for factor, predictions in strengths.items():
+        frame = pd.DataFrame(predictions, columns=["model", "actual", "prediction"])
+        adjustment_cv[factor] = price_metrics(frame["actual"].to_numpy(), frame["prediction"].to_numpy(), frame["model"].to_numpy())
+        residual_errors[factor] = np.abs(np.log(frame["actual"] / frame["prediction"]))
+    multiplier = min(RESIDUAL_MULTIPLIERS, key=lambda k: adjustment_cv[k]["macro_mae_krw"])
+    radius = float(np.quantile(residual_errors[multiplier], .90, method="higher"))
+    return selected, results, note, multiplier, adjustment_cv, radius
 
 
 def train_primary(train, manifest):
@@ -271,16 +296,20 @@ def fit_pair(train, name):
     return seed, tuned, seed_ref, tuned_ref, floor
 
 
-def assist_price(row, base, reference):
+def adjust_price(base, residual, effective, multiplier):
+    strength = multiplier * effective / (effective + 8)
+    return base * math.exp(strength * min(math.log(2), max(-math.log(2), residual)))
+
+
+def assist_price(row, base, reference, multiplier=1.0):
     # Base-only estimates require a minimum amount of comparable market evidence.
     residual, effective, _ = reference.score(row)
     if effective < 4 or not math.isfinite(residual):
         return math.nan, effective
-    strength = effective / (effective + 8)
-    return base * math.exp(strength * min(math.log(2), max(-math.log(2), residual))), effective
+    return adjust_price(base, residual, effective, multiplier), effective
 
 
-def predict_partition(train, test, variant, manifest, *, cold=False):
+def predict_partition(train, test, variant, manifest, *, cold=False, multiplier=1.0):
     if test.empty:
         return test
     assert set(train["entity"]).isdisjoint(test["entity"])
@@ -299,7 +328,10 @@ def predict_partition(train, test, variant, manifest, *, cold=False):
         primary = float(primary) if count else math.nan
         _, _, median = floor.score(row)
         initial, initial_evidence = assist_price(row, seed_base, seed_ref)
-        assist, evidence = (initial, initial_evidence) if seed is tuned else assist_price(row, tuned_base, tuned_ref)
+        if seed is tuned and multiplier == 1.0:
+            assist, evidence = initial, initial_evidence
+        else:
+            assist, evidence = assist_price(row, tuned_base, tuned_ref, multiplier)
         share = min(count / 20, nearby / 8, 1.0) if inside else 0.0
         if not math.isfinite(assist) or share == 1:
             hybrid = primary
@@ -333,13 +365,13 @@ def sliced_metrics(rows, radius):
             for name in (left, right)
         }
     predicted = rows["tuned_assist"].dropna()
-    if len(predicted):
+    if len(predicted) and radius is not None:
         residual = np.abs(np.log(rows.loc[predicted.index, "actual"] / predicted))
         metrics["interval_90_target"] = {"actual_coverage": float((residual <= radius).mean()),
                                          "radius_log": radius, "predicted": len(predicted),
                                          "typical_width_krw": float(np.median(predicted) * (math.exp(radius) - math.exp(-radius)))}
     else:
-        metrics["interval_90_target"] = {"predicted": 0}
+        metrics["interval_90_target"] = {"predicted": len(predicted)}
     metrics["spec_eligible_rows"] = int(rows["spec_eligible"].sum())
     metrics["hours_known_rows"] = int(rows["hours_known"].sum())
     return metrics
@@ -373,19 +405,35 @@ def run(source, primary_manifest, output, folds):
     if len(test) < 30 or int(final_train["spec_eligible"].sum()) < 100:
         raise ValueError("Insufficient chronological test or specification-matched training listings")
 
-    selected, cv, cv_folds, radius = evaluate_grid(development, folds)
-    print(json.dumps({"cutoff": str(cutoff.date()), "selected": selected, "cv_folds": len(cv_folds), "test": len(test)}), flush=True)
-    natural = predict_partition(final_train, test, selected, manifest)
+    selected, cv, cv_folds, multiplier, adjustment_cv, radius = evaluate_grid(development, folds)
+    print(json.dumps({"cutoff": str(cutoff.date()), "selected": selected, "residual_multiplier": multiplier,
+                      "cv_folds": len(cv_folds), "test": len(test)}), flush=True)
+    natural = predict_partition(final_train, test, selected, manifest, multiplier=multiplier)
     held = []
     for held_series in group_masks(test, folds):
         fit = clean_fit(development[~development["series"].isin(held_series)])
         subset = test[test["series"].isin(held_series)]
-        held.append(predict_partition(fit, subset, selected, manifest, cold=True))
+        held.append(predict_partition(fit, subset, selected, manifest, cold=True, multiplier=multiplier))
     cold = pd.concat(held, ignore_index=True)
     assert len(cold) == len(test) and cold["source_id"].is_unique
     assert cold["prior_count"].eq(0).all()
     decisive = natural["prior_count"].ge(20) & natural["nearby_count"].ge(8) & natural["primary_supported"]
     assert np.allclose(natural.loc[decisive, "primary"], natural.loc[decisive, "hybrid"])
+    dozer_rows = observations[observations["category"] == "dozer"]
+    dozer_diagnostic = None
+    if dozer_rows["date"].nunique() >= 2 and test["category"].ne("dozer").all():
+        dozer_cut = dozer_rows["date"].max()
+        early = observations[observations["date"] < dozer_cut]
+        future_dozer = after_cutoff(dozer_rows, dozer_cut, early)
+        early_fit = clean_fit(early)
+        if not future_dozer.empty and int(early_fit["spec_eligible"].sum()) >= 35:
+            evaluated = predict_partition(early_fit, future_dozer, "initial_core", manifest)
+            evaluated.to_csv(output / "dozer-diagnostic-rows.csv.gz", index=False)
+            dozer_diagnostic = {
+                "holdout_start": str(dozer_cut.date()), "same_model_unseen_rows": int(evaluated["prior_count"].eq(0).sum()),
+                "evaluation": sliced_metrics(evaluated, None),
+                "policy": "initial_core and fixed residual strength chosen independently of the later-date tuning",
+            }
 
     natural.to_csv(output / "natural-rows.csv.gz", index=False)
     cold.to_csv(output / "held-series-rows.csv.gz", index=False)
@@ -418,9 +466,12 @@ def run(source, primary_manifest, output, folds):
             "serving_candidate_fit": len(serving_train), "without_hours": int(observations["operating_hours"].isna().sum()),
         },
         "cv": {"strategy": "GroupKFold on model series with prior-only date cutoff", "requested_folds": folds,
-               "folds": cv_folds, "candidates": cv, "selected": selected, "metric": "macro_mae_krw"},
-        "spec_model": {"features": candidate.features, "categories": candidate.categories, "config": selected},
+               "folds": cv_folds, "candidates": cv, "selected": selected, "metric": "macro_mae_krw",
+               "comparison_adjustment": adjustment_cv, "residual_multiplier": multiplier},
+        "spec_model": {"features": candidate.features, "categories": candidate.categories, "config": selected,
+                       "residual_multiplier": multiplier},
         "evaluation": make_summary(natural, cold, radius),
+        "dozer_diagnostic": dozer_diagnostic,
         "synthetic_rows_in_training_or_metrics": 0,
     }
     dump(output / "backtest.json", report)

@@ -109,10 +109,11 @@ def fact_range(fact, units):
     unit = str(fact.get("unit") or "").strip().lower()
     if unit not in units:
         return None
-    raw = str(fact.get("value") or "").replace(",", "").strip()
+    raw = str(fact.get("value") or "").strip()
     values = re.split(r"\s*(?:–|—|(?<=\d)-(?=\d)|\bto\b)\s*", raw)
-    if len(values) not in (1, 2) or not all(re.fullmatch(r"\d+(?:\.\d+)?", v) for v in values):
+    if len(values) not in (1, 2) or not all(re.fullmatch(r"(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?", v) for v in values):
         return None
+    values = [v.replace(",", "") for v in values]
     lower, upper = (float(values[0]) * units[unit], float(values[-1]) * units[unit])
     return {"min": lower, "max": upper, "fact_id": fact["fact_id"]}
 
@@ -237,7 +238,7 @@ def cached_decisions(directory):
     return {key: value for key, value in approvals.items() if key not in conflicts}
 
 
-def identify(record, raw, detail, approvals):
+def identify(record, raw, detail, approvals, profiles):
     source = obj(raw.get("source"))
     original_make = record.get("manufacturer") or detail.get("제작사") or source.get("manufacturer") or source.get("brand")
     make = maker_key(original_make)
@@ -269,7 +270,7 @@ def identify(record, raw, detail, approvals):
     if make and len(tokens) == 1 and None not in tokens:
         token = next(iter(tokens))
         prior = exact_token(record.get("model_norm"), make)
-        if not suspicious_generation(token, make) and (not prior or token == prior):
+        if (make, token) in profiles and not suspicious_generation(token, make) and (not prior or token == prior):
             return f"{make}::{token}", "structured_exact"
     return None, "unresolved"
 
@@ -336,7 +337,7 @@ def audit(snapshot_file, catalog_root, output, reviews=None, supplement=False):
             totals["listings"] += 1
             raw = obj(row.get("raw_json"))
             detail = obj(raw.get("detail"))
-            identity, rule = identify(row, raw, detail, approvals)
+            identity, rule = identify(row, raw, detail, approvals, profiles)
             totals[f"identity_{rule}"] += 1
             profile = None
             drive = "unknown"
