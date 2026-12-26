@@ -22,11 +22,11 @@ test('no default credential, duplicate, malformed, or world-readable file', t =>
   fs.chmodSync(missing,0o644);
   assert.throws(() => settings({},missing));
 });
-async function setup(t) {
+async function setup(t, options = sample) {
   const app=express();
   app.use(express.json());
   let clock=Date.now();
-  registerAccess(app,sample,()=>clock);
+  registerAccess(app,options,()=>clock);
   app.use('/api', (_req,res) => res.json({ok:true}));
   const server=app.listen(0,'127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -74,4 +74,19 @@ test('dashboard uses an opaque session, checks request header, expiration and lo
   assert.equal((await call('/owners',h)).status,401);
   const h2=await signIn();expire();
   assert.equal((await call('/auth/session',h2)).status,401);
+});
+test('explicit PIN limits failed logins across clients without affecting the service API', async t => {
+  const pin = '2701';
+  const options = settings({...env, DASHBOARD_PASSWORD: pin}, missing);
+  assert.throws(() => settings({...env, DASHBOARD_PASSWORD: 'short'}, missing));
+  const {call,expire} = await setup(t, options);
+  const attempt = (password, client = 'one') => call('/auth/verify',
+    {'content-type':'application/json', 'x-forwarded-for':client}, 'POST', JSON.stringify({password}));
+  for (let i=0; i<5; i++) assert.equal((await attempt('0000')).status,401);
+  const limited = await attempt(pin, 'two');
+  assert.equal(limited.status,429);
+  assert.equal(limited.headers.get('retry-after'),'3600');
+  assert.equal((await call('/prediction/models',{'x-scanner-api-secret':options.keys[0]})).status,200);
+  expire();
+  assert.equal((await attempt(pin)).status,200);
 });

@@ -87,7 +87,7 @@ python3 -m prediction.service  # 저장소 루트에서 단독 점검할 때
 
 대시보드는 서버 환경변수 또는 소유자 전용 `~/.config/heavyequip-dashboard/api.env`(0600)에서 아래 값을 읽는다. 파일에는 따옴표 없이 변수마다 한 줄로 설정하고, 환경변수가 있으면 이를 우선한다. 각 키는 독립적으로 생성하고 변경 후 대시보드를 재시작한다. DB 설정은 Git에서 제외된 `crawl/config.json`을 사용한다.
 
-- `DASHBOARD_PASSWORD`는 관리자 로그인 전용이다. 16자 이상의 임의 값을 사용한다. 설정되지 않으면 서버가 시작되지 않는다.
+- `DASHBOARD_PASSWORD`는 관리자 로그인 전용이다. 16자 이상의 임의 값 또는 명시적으로 설정한 네 자리 PIN을 사용한다. PIN은 서버 전체에서 한 시간 동안 로그인 실패 5회를 허용하며 초과 시 재시도 시간을 반환한다. 설정되지 않으면 서버가 시작되지 않는다.
 - `SCANNER_API_SECRET`은 운영 POCZONE 연동, `SCANNER_DEV_API_SECRET`은 개발 연동 전용이다. 각각 32바이트의 별도 난수를 64자리 16진수로 설정한다. 값이 없는 연동은 차단한다.
 - POCZONE의 각 서버에는 해당 환경의 값 하나만 `SCANNER_API_SECRET`으로 설정한다. 서버 요청은 `X-Scanner-API-Secret` 헤더를 사용한다. 허용 범위는 `GET /api/prediction/models`, `POST /api/prediction/price`, `GET /api/construction-businesses`이다.
 - 브라우저는 로그인 후 HttpOnly 쿠키와 `X-Dashboard-Request` 헤더를 사용한다. 로그아웃, 24시간 경과 또는 대시보드 재시작 시 다시 로그인한다. 운영 쿠키에는 HTTPS가 필요하다.

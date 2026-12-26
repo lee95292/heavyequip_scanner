@@ -10,6 +10,9 @@ const permissions = new Set([
   'GET /construction-businesses',
 ]);
 const ttl = 24 * 60 * 60 * 1000;
+const shortPin = /^[0-9]{4}$/;
+const pinFailureLimit = 5;
+const pinFailureWindow = 60 * 60 * 1000;
 const names = ['DASHBOARD_PASSWORD', 'SCANNER_API_SECRET', 'SCANNER_DEV_API_SECRET'];
 
 // Read only these names. Do not add credentials to the environment of crawler children.
@@ -29,7 +32,7 @@ function settings(env = process.env, file = path.join(os.homedir(), '.config/hea
   }
   const [password, prod, dev] = names.map(key => env[key] ?? saved[key] ?? '');
   const keys = [prod, dev].filter(Boolean);
-  if (password.length < 16 || password !== password.trim() ||
+  if ((password.length < 16 && !shortPin.test(password)) || password !== password.trim() ||
       keys.some(k => !/^[a-f0-9]{64}$/i.test(k)) || new Set([password, ...keys]).size !== keys.length + 1) {
     throw new Error('Configure independent dashboard password and scanner API credentials');
   }
@@ -44,6 +47,8 @@ function equal(value, expected) {
 
 function registerAccess(app, {password, keys} = settings(), now = Date.now) {
   const sessions = new Map();
+  const limitPin = shortPin.test(password);
+  const pinFailures = [];
   const secure = process.env.NODE_ENV === 'production';
   const name = secure ? '__Host-scan-session' : 'scan-session';
   const options = { path: '/', httpOnly: true, secure, sameSite: 'strict' };
@@ -53,7 +58,19 @@ function registerAccess(app, {password, keys} = settings(), now = Date.now) {
   }
   app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   app.post('/api/auth/verify', (req, res) => {
-    if (!req.is('application/json') || !equal(req.body?.password, password)) {
+    if (!req.is('application/json') || typeof req.body?.password !== 'string') {
+      return res.status(401).json({ ok: false, error: '비밀번호가 올바르지 않습니다.' });
+    }
+    const time = now();
+    if (limitPin) {
+      while (pinFailures.length && pinFailures[0] <= time - pinFailureWindow) pinFailures.shift();
+      if (pinFailures.length >= pinFailureLimit) {
+        res.set('Retry-After', String(Math.ceil((pinFailures[0] + pinFailureWindow - time) / 1000)));
+        return res.status(429).json({ ok: false, error: '로그인 시도 횟수를 초과했습니다. 잠시 후 다시 시도해 주세요.' });
+      }
+    }
+    if (!equal(req.body.password, password)) {
+      if (limitPin) pinFailures.push(time);
       return res.status(401).json({ ok: false, error: '비밀번호가 올바르지 않습니다.' });
     }
     sessions.delete(current(req));
